@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 from django.utils import timezone
+
 from apps.billing.models import Order, OrderStatus, Wallet
 from apps.billing.services import fulfill_order
 from apps.billing.wallets import wallet_snapshot
@@ -16,7 +17,7 @@ class Command(BaseCommand):
             try:
                 fulfill_order(order_id)
                 delivered += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - continue reconciling independent orders
                 failures.append(f"{order_id}: {type(exc).__name__}")
         now = timezone.now()
         wallets = Wallet.objects.filter(

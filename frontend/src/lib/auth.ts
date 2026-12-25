@@ -87,7 +87,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
  *  losers would log the user out. */
 let refreshInFlight: Promise<boolean> | null = null;
 
-async function refreshAccess(): Promise<boolean> {
+export async function refreshAccess(rejected = getAccessToken()): Promise<boolean> {
+  // Another request or tab may have already rotated this session.
+  if (getAccessToken() !== rejected) return !!getAccessToken();
   const refresh = read(REFRESH_KEY);
   if (!refresh) return false;
 
@@ -97,11 +99,13 @@ async function refreshAccess(): Promise<boolean> {
         "/auth/refresh/",
         { method: "POST", body: JSON.stringify({ refresh }) },
       );
+      if (read(REFRESH_KEY) !== refresh) return !!getAccessToken();
       write(ACCESS_KEY, data.access);
       if (data.refresh) write(REFRESH_KEY, data.refresh);
       return true;
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 400)) {
+        if (read(REFRESH_KEY) !== refresh) return !!getAccessToken();
         clearTokens();
         return false;
       }
@@ -122,11 +126,12 @@ export async function authFetch<T>(path: string, init: RequestInit = {}): Promis
       : init.headers,
   });
 
+  const token = getAccessToken();
   try {
-    return await request<T>(path, withAuth(getAccessToken()));
+    return await request<T>(path, withAuth(token));
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error;
-    if (!(await refreshAccess())) throw error;
+    if (!(await refreshAccess(token))) throw error;
     return request<T>(path, withAuth(getAccessToken()));
   }
 }
@@ -136,8 +141,9 @@ export async function authBlob(path: string, signal?: AbortSignal): Promise<Blob
     signal,
     headers: { Authorization: `Bearer ${getAccessToken()}` },
   });
+  const token = getAccessToken();
   let response = await send();
-  if (response.status === 401 && await refreshAccess()) response = await send();
+  if (response.status === 401 && await refreshAccess(token)) response = await send();
   if (!response.ok) throw new Error("دریافت فایل ممکن نشد. دوباره تلاش کنید.");
   return response.blob();
 }

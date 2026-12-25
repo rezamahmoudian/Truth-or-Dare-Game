@@ -1,6 +1,6 @@
 import logging
-from django.contrib.auth import authenticate
 
+from django.contrib.auth import authenticate
 from django.db import IntegrityError, transaction
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -15,8 +15,8 @@ from apps.users.payloads import person_payload, request_payload
 from apps.users.serializers import (
     GuestAuthSerializer,
     LoginSerializer,
-    RegisterSerializer,
     MeSerializer,
+    RegisterSerializer,
     UpgradeAccountSerializer,
 )
 

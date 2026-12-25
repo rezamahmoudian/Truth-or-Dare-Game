@@ -7,8 +7,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from django.apps import apps
-from django.core.exceptions import ValidationError
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -815,6 +815,20 @@ class AIPlayerTests(TestCase):
         ticket.refresh_from_db()
         self.assertEqual(ticket.state, "MATCHED")
         self.assertTrue(AIConversation.objects.filter(pk=ticket.conversation_id).exists())
+
+    def test_human_only_search_excludes_ai_even_after_two_minutes(self):
+        MatchMode.objects.create(key="quick", title="سریع")
+        response = self.client.post("/api/match/", {
+            "mode": "quick", "allow_ai_fallback": False,
+        }, format="json")
+        self.assertEqual(response.status_code, 201)
+        ticket = MatchTicket.objects.get()
+        self.assertIsNone(ticket.ai_fallback_at)
+        with patch("django.utils.timezone.now", return_value=ticket.created_at + timedelta(seconds=125)):
+            matchmaking._match_once()
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.state, "QUEUED")
+        self.assertFalse(AIConversation.objects.exists())
 
     def test_fallback_is_automatic_without_consent_flag(self):
         self.fallback_ticket(consent=False)

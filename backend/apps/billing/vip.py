@@ -6,9 +6,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.errors import DomainError
-from .models import ProductKind, VIPSubscription, VIPSpotlight
-from .wallets import locked_wallet, validate_key
 
+from .models import ProductKind, VIPSpotlight, VIPSubscription
+from .wallets import locked_wallet, validate_key
 
 DEFAULT_BENEFITS = {
     "gold_profile": True, "vip_badge": True, "exclusive_frame": True,

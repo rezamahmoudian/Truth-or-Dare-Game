@@ -11,9 +11,16 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.core.errors import DomainError
-from . import payments, services, wallets
-from .gateways import Gateway, CheckoutResult, VerificationResult, GatewayUnavailable, payments_enabled
-from .models import Order, PaymentAttempt, PaymentCheckout, PaymentStatus, WalletLedger
+
+from . import payments, services
+from .gateways import (
+    CheckoutResult,
+    Gateway,
+    GatewayUnavailable,
+    VerificationResult,
+    payments_enabled,
+)
+from .models import PaymentAttempt, PaymentCheckout, PaymentStatus, WalletLedger
 from .tests import Fixtures
 
 
@@ -43,9 +50,9 @@ class FakeGateway(Gateway):
         return VerificationResult(type(self).outcome, reference, "tx-" + reference, original.amount, original.currency)
 
 
-PAYMENT_SETTINGS = dict(DEBUG=True, MONETIZATION_ENABLED=True, BILLING_ORDERS_ENABLED=True, BILLING_PAYMENTS_ENABLED=True,
-    BILLING_GATEWAY="test", BILLING_GATEWAY_ADAPTERS={"test": "apps.billing.test_payments.FakeGateway"},
-    BILLING_PUBLIC_BASE_URL="https://game.example.test")
+PAYMENT_SETTINGS = {"DEBUG": True, "MONETIZATION_ENABLED": True, "BILLING_ORDERS_ENABLED": True, "BILLING_PAYMENTS_ENABLED": True,
+    "BILLING_GATEWAY": "test", "BILLING_GATEWAY_ADAPTERS": {"test": "apps.billing.test_payments.FakeGateway"},
+    "BILLING_PUBLIC_BASE_URL": "https://game.example.test"}
 
 
 class PaymentFixtures(Fixtures):

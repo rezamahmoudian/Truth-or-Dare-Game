@@ -12,9 +12,17 @@ from django.db.models import Max, Q
 from django.utils import timezone
 
 from apps.core.errors import DomainError
+
 from .models import (
-    Entitlement, GrantSource, Order, OrderStatus, PaymentAttempt, PaymentStatus,
-    ProductKind, ProductOffer, VIPSubscription,
+    Entitlement,
+    GrantSource,
+    Order,
+    OrderStatus,
+    PaymentAttempt,
+    PaymentStatus,
+    ProductKind,
+    ProductOffer,
+    VIPSubscription,
 )
 from .wallets import locked_wallet, sync_wallet, validate_key
 
@@ -63,7 +71,7 @@ def owned_order(user, order_id):
     try:
         return Order.objects.select_for_update().get(pk=order_id, user=user)
     except Order.DoesNotExist:
-        raise DomainError("not_found", "سفارش پیدا نشد.", 404)
+        raise DomainError("not_found", "سفارش پیدا نشد.", 404) from None
 
 
 def short_text(value, maximum, code="invalid_reference"):
@@ -97,7 +105,7 @@ def locked_attempt(attempt_id):
     try:
         owner_id = PaymentAttempt.objects.values_list("order__user_id", flat=True).get(pk=attempt_id)
     except PaymentAttempt.DoesNotExist:
-        raise DomainError("not_found", "تلاش پرداخت پیدا نشد.", 404)
+        raise DomainError("not_found", "تلاش پرداخت پیدا نشد.", 404) from None
     wallet = locked_wallet(owner_id)
     attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt_id)
     order = Order.objects.select_for_update().get(pk=attempt.order_id)
@@ -117,7 +125,7 @@ def bind_provider_reference(*, attempt_id, reference):
             attempt.provider_reference = reference
             attempt.save(update_fields=["provider_reference"])
     except IntegrityError:
-        raise DomainError("reference_conflict", "این شناسهٔ درگاه قبلاً ثبت شده است.", 409)
+        raise DomainError("reference_conflict", "این شناسهٔ درگاه قبلاً ثبت شده است.", 409) from None
     return attempt
 
 
@@ -163,7 +171,7 @@ def record_verified_payment(*, attempt_id, provider_reference, transaction_id, a
             attempt.result_code = "verified"
             attempt.save(update_fields=["status", "transaction_id", "verified_amount", "verified_currency", "verified_at", "result_code"])
     except IntegrityError:
-        raise DomainError("transaction_conflict", "این تراکنش قبلاً برای پرداخت دیگری ثبت شده است.", 409)
+        raise DomainError("transaction_conflict", "این تراکنش قبلاً برای پرداخت دیگری ثبت شده است.", 409) from None
     order.status = OrderStatus.PAID
     order.paid_at = now
     order.save(update_fields=["status", "paid_at"])
@@ -175,7 +183,7 @@ def fulfill_order(order_id):
     try:
         user_id = Order.objects.values_list("user_id", flat=True).get(pk=order_id)
     except Order.DoesNotExist:
-        raise DomainError("not_found", "سفارش پیدا نشد.", 404)
+        raise DomainError("not_found", "سفارش پیدا نشد.", 404) from None
     wallet = locked_wallet(user_id)
     order = Order.objects.select_for_update().get(pk=order_id)
     if order.status == OrderStatus.FULFILLED:

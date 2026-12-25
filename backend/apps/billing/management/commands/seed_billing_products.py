@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+
 from apps.billing.models import Product, ProductKind
 from apps.billing.vip import DEFAULT_BENEFITS
 

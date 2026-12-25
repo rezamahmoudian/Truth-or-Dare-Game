@@ -184,7 +184,8 @@ async def main():
     d_token, d_id = new_user("دوست", "F")
     http("POST", f"/friends/{d_id}/", a_token)
     _, accepted = http("POST", f"/friends/{a_id}/accept/", d_token)
-    direct = accepted["conversation_id"]
+    _, opened = http("POST", f"/friends/{a_id}/conversation/", d_token)
+    direct = opened["conversation_id"]
 
     status, _ = http("POST", f"/conversations/{direct}/messages/", a_token,
                      {"body": "سلام"})

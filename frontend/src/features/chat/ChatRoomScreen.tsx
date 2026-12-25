@@ -127,7 +127,7 @@ export function ChatRoomScreen() {
   const subtitle =
     isSystem ? "پیام‌های سیستم" : status !== "open"
       ? "در حال اتصال…"
-      : ai ? (isClosed ? "گفتگو بسته شده" : "گفتگو و بازی")
+      : ai ? (isClosed ? "گفتگو بسته شده" : "هم‌بازی هوش مصنوعی")
       : typingIds.length > 0
         ? "در حال نوشتن…"
         : conversation && conversation.max_players > 2 ? `${faNum(online.length)} نفر آنلاین`

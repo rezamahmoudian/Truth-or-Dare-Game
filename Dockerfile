@@ -2,8 +2,7 @@
 FROM node:22-alpine AS frontend-build
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-# The existing lockfile lacks some platform-specific optional dependencies.
-RUN npm install --include=dev --no-audit --no-fund
+RUN npm ci --include=dev --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 

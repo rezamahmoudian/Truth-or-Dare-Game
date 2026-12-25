@@ -1,6 +1,8 @@
 import logging
+import time
 
 from celery import shared_task
+from django.core.cache import cache
 
 logger = logging.getLogger("ft.match")
 
@@ -16,8 +18,14 @@ def run_matcher() -> dict:
     """
     from apps.matchmaking import services
 
+    started = time.monotonic()
     try:
         summary = services.run_matcher()
+        if not summary.get("skipped"):
+            cache.set("health:matcher", {
+                "completed": time.time(),
+                "duration_ms": round((time.monotonic() - started) * 1000),
+            }, timeout=120)
     except Exception:
         logger.exception("mm.matcher_failed")
         return {"error": True}

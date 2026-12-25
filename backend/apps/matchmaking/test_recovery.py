@@ -1,11 +1,11 @@
-from datetime import date
 import uuid
+from datetime import date
 from unittest.mock import patch
 
-from django.test import override_settings
 from django.core.cache.backends.locmem import LocMemCache
-from rest_framework.throttling import ScopedRateThrottle
+from django.test import override_settings
 from rest_framework.test import APITestCase
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.chat.models import Conversation
 from apps.matchmaking import services

@@ -10,6 +10,7 @@ type MatchStore = {
   onlineCount: number;
   activePeople: Person[];
   loaded: boolean;
+  lobbyError: boolean;
   ticket: MatchTicket | null;
   /** Set when a match lands; the screen navigates and clears it. */
   matchedConversationId: string | null;
@@ -20,7 +21,7 @@ type MatchStore = {
   loadLobby: () => Promise<void>;
   loadModes: () => Promise<void>;
   resume: () => Promise<void>;
-  enqueue: (mode: string, aiConsent?: boolean, useCredit?: boolean) => Promise<void>;
+  enqueue: (mode: string, aiConsent?: boolean, useCredit?: boolean, allowFallback?: boolean) => Promise<void>;
   cancel: () => Promise<void>;
   clearMatch: () => void;
   dismissExpired: () => void;
@@ -28,6 +29,7 @@ type MatchStore = {
 
 let wired = false;
 let matchVersion = 0;
+let lobbyRequest: Promise<void> | undefined;
 const PENDING_SEARCH_KEY = "ft.pending-search";
 let pendingSearchId: number | undefined;
 function rememberSearch(id: number | null) {
@@ -50,6 +52,7 @@ export const useMatch = create<MatchStore>((set, get) => ({
   onlineCount: 0,
   activePeople: [],
   loaded: false,
+  lobbyError: false,
   ticket: null,
   matchedConversationId: null,
   expired: null,
@@ -66,6 +69,7 @@ export const useMatch = create<MatchStore>((set, get) => ({
           break;
         case "mm.queued":
         case "mm.searching":
+          if (type === "mm.searching" && get().ticket?.id !== Number(data.id)) break;
           rememberSearch(Number(data.id));
           set({ ticket: data as unknown as MatchTicket, expired: null });
           break;
@@ -80,6 +84,7 @@ export const useMatch = create<MatchStore>((set, get) => ({
           break;
 
         case "mm.expired":
+          if (get().ticket && get().ticket?.id !== Number(data.id)) break;
           void get().loadModes().catch(() => undefined);
           matchVersion += 1;
           rememberSearch(null);
@@ -107,15 +112,21 @@ export const useMatch = create<MatchStore>((set, get) => ({
     });
   },
 
-  async loadLobby() {
-    const lobby = await api.getLobby();
-    set({
-      modes: lobby.modes,
-      aiSettings: lobby.ai_settings ?? null,
-      onlineCount: lobby.online_count,
-      activePeople: lobby.active_people,
-      loaded: true,
-    });
+  loadLobby() {
+    lobbyRequest ??= api.getLobby().then(lobby => {
+      set({
+        modes: lobby.modes,
+        aiSettings: lobby.ai_settings ?? null,
+        onlineCount: lobby.online_count,
+        activePeople: lobby.active_people,
+        loaded: true,
+        lobbyError: false,
+      });
+    }).catch(error => {
+      set({ lobbyError: true });
+      throw error;
+    }).finally(() => { lobbyRequest = undefined; });
+    return lobbyRequest;
   },
 
   async loadModes() {
@@ -139,10 +150,10 @@ export const useMatch = create<MatchStore>((set, get) => ({
     }
   },
 
-  async enqueue(mode, aiConsent = false, useCredit = false) {
+  async enqueue(mode, aiConsent = false, useCredit = false, allowFallback = false) {
     set({ error: null, expired: null });
     const startedVersion = ++matchVersion;
-    const ticket = await api.enqueue(mode, aiConsent, useCredit);
+    const ticket = await api.enqueue(mode, aiConsent, useCredit, allowFallback);
     if (ticket.state === "MATCHED" && ticket.conversation_id) {
       rememberSearch(null);
       set({ ticket: null, matchedConversationId: ticket.conversation_id });

@@ -11,13 +11,15 @@ phone, ten TLS handshakes on resume, and ten reconnect storms when the network
 flaps.
 """
 
+import asyncio
 import logging
 import time
+from uuid import UUID
 
-from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 from apps.chat import presence, services
+from apps.chat.executor import socket_job
 from apps.chat.payloads import message_payload
 from apps.chat.ws_auth import SUBPROTOCOL
 from apps.core.errors import DomainError
@@ -53,6 +55,7 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
         self.subscribed: set[str] = set()
         self._window_start = time.monotonic()
         self._window_count = 0
+        self._last_heartbeat = 0.0
 
         offered = self.scope.get("subprotocols") or []
         accepted = SUBPROTOCOL if SUBPROTOCOL in offered else None
@@ -70,7 +73,7 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
 
         await self.accept(accepted)
         await self.channel_layer.group_add(f"user.{self.user.pk}", self.channel_name)
-        await database_sync_to_async(presence.mark_app_online)(self.user.pk, self.channel_name)
+        await asyncio.to_thread(presence.mark_app_online, self.user.pk, self.channel_name)
 
         await self.send_json({"type": "ready", "data": {"user_id": self.user.pk}})
         logger.info("ws.connected", extra={"event": "ws.connected", "user_id": self.user.pk})
@@ -84,20 +87,26 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
             await self._unsubscribe(conversation_id)
 
         await self.channel_layer.group_discard(f"user.{user.pk}", self.channel_name)
-        await database_sync_to_async(presence.mark_app_offline)(user.pk, self.channel_name)
+        await asyncio.to_thread(presence.mark_app_offline, user.pk, self.channel_name)
 
     # -- inbound ----------------------------------------------------------
 
     async def receive_json(self, content, **kwargs) -> None:
+        if not isinstance(content, dict) or not isinstance(content.get("type"), str) or not isinstance(content.get("data", {}), dict):
+            await self._error("bad_frame", "درخواست نامعتبر است.")
+            return
         action = content.get("type")
         data = content.get("data") or {}
 
         if action == "ping":
-            await self._heartbeat()
+            now = time.monotonic()
+            if now - self._last_heartbeat >= 5:
+                self._last_heartbeat = now
+                await self._heartbeat()
             return
 
         if not self._allow_action():
-            await self._error("rate_limited", "سرعت ارسال بیش از حد مجاز است.")
+            await self._error("rate_limited", "سرعت ارسال بیش از حد مجاز است.", data.get("client_id"))
             return
 
         handlers = {
@@ -130,7 +139,7 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
             await self._error(error.code, error.message, data.get("client_id"))
         except Exception:
             logger.exception("ws.handler_failed", extra={"action": action})
-            await self._error("server_error", "خطای غیرمنتظره رخ داد.")
+            await self._error("server_error", "خطای غیرمنتظره رخ داد.", data.get("client_id"))
 
     def _allow_action(self) -> bool:
         now = time.monotonic()
@@ -141,27 +150,25 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
         return self._window_count <= RATE_MAX_ACTIONS
 
     async def _heartbeat(self) -> None:
-        await database_sync_to_async(presence.mark_app_online)(self.user.pk, self.channel_name)
-        # Refreshes presence for every open conversation; a client that stops
-        # pinging ages out of the online set without needing a clean close.
-        for conversation_id in getattr(self, "subscribed", ()):
-            await database_sync_to_async(presence.mark_online)(
-                conversation_id, self.user.pk
-            )
+        await asyncio.to_thread(
+            presence.mark_app_online, self.user.pk, self.channel_name, tuple(self.subscribed)
+        )
         await self.send_json({"type": "pong", "data": {}})
 
     # -- handlers ---------------------------------------------------------
 
     async def _on_subscribe(self, data) -> None:
         conversation_id = str(data.get("conversation_id") or "")
-        await database_sync_to_async(services.active_participant)(
+        if conversation_id in self.subscribed:
+            return
+        await socket_job(services.active_participant)(
             self.user, conversation_id
         )
 
         await self.channel_layer.group_add(f"conv.{conversation_id}", self.channel_name)
         self.subscribed.add(conversation_id)
 
-        await database_sync_to_async(presence.mark_online)(conversation_id, self.user.pk)
+        await asyncio.to_thread(presence.mark_online, conversation_id, self.user.pk, self.channel_name)
         await self._broadcast_presence(conversation_id)
 
     async def _on_unsubscribe(self, data) -> None:
@@ -172,11 +179,11 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
             return
         await self.channel_layer.group_discard(f"conv.{conversation_id}", self.channel_name)
         self.subscribed.discard(conversation_id)
-        await database_sync_to_async(presence.mark_offline)(conversation_id, self.user.pk)
+        await asyncio.to_thread(presence.mark_offline, conversation_id, self.user.pk, self.channel_name)
         await self._broadcast_presence(conversation_id)
 
     async def _on_close(self, data) -> None:
-        await database_sync_to_async(self._close_room)(
+        await socket_job(self._close_room)(
             str(data.get("conversation_id") or "")
         )
 
@@ -185,7 +192,7 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
         return services.close_room(self.user, participant.conversation)
 
     async def _on_send(self, data) -> None:
-        message, created = await database_sync_to_async(self._send_message)(data)
+        message, created = await socket_job(self._send_message)(data)
         if not created:
             # A retry of something already stored. The fan-out already happened
             # the first time, so only the sender needs the reconciliation.
@@ -194,18 +201,19 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
             )
 
     def _send_message(self, data):
-        participant = services.active_participant(
-            self.user, str(data.get("conversation_id") or "")
-        )
+        try:
+            room_id = UUID(str(data.get("conversation_id")))
+        except ValueError:
+            raise DomainError("invalid_conversation", "گفتگو نامعتبر است.") from None
         return services.post_message(
-            conversation=participant.conversation,
+            conversation=room_id,
             sender=self.user,
             body=data.get("body", ""),
             client_id=str(data.get("client_id") or "")[:40],
             reply_to_id=data.get("reply_to_id"),
         )
 
-    @database_sync_to_async
+    @socket_job
     def _payload(self, message) -> dict:
         return message_payload(message, self.user)
 
@@ -229,14 +237,14 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
         )
 
     async def _on_read(self, data) -> None:
-        await database_sync_to_async(services.mark_read)(
+        await socket_job(services.mark_read)(
             self.user,
             str(data.get("conversation_id") or ""),
             _data_int(data, "up_to_message_id"),
         )
 
     async def _on_react(self, data) -> None:
-        await database_sync_to_async(services.set_reaction)(
+        await socket_job(services.set_reaction)(
             self.user,
             _data_int(data, "message_id", minimum=1),
             str(data.get("emoji") or ""),
@@ -250,7 +258,7 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
     # the rules.
 
     async def _on_game_start(self, data) -> None:
-        await database_sync_to_async(self._start_game)(data)
+        await socket_job(self._start_game)(data)
 
     def _start_game(self, data):
         from apps.game import services as game_services
@@ -271,49 +279,49 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
     async def _on_game_choose(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.choose)(
+        await socket_job(game_services.choose)(
             self.user, _data_int(data, "turn_id", minimum=1), str(data.get("choice") or "")
         )
 
     async def _on_game_answer(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.answer)(
+        await socket_job(game_services.answer)(
             self.user, _data_int(data, "turn_id", minimum=1), str(data.get("body") or "")
         )
 
     async def _on_game_skip(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.skip)(
+        await socket_job(game_services.skip)(
             self.user, _data_int(data, "turn_id", minimum=1)
         )
 
     async def _on_game_confirm(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.confirm)(
+        await socket_job(game_services.confirm)(
             self.user, _data_int(data, "turn_id", minimum=1)
         )
 
     async def _on_game_force_next(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.force_next)(
+        await socket_job(game_services.force_next)(
             self.user, _data_int(data, "turn_id", minimum=1)
         )
 
     async def _on_game_stop(self, data) -> None:
         from apps.game import services as game_services
 
-        await database_sync_to_async(game_services.stop_game)(
+        await socket_job(game_services.stop_game)(
             self.user, str(data.get("conversation_id") or "")
         )
 
     async def _on_prompt_feedback(self, data) -> None:
         from apps.game import services as game_services
 
-        payload = await database_sync_to_async(game_services.set_prompt_feedback)(
+        payload = await socket_job(game_services.set_prompt_feedback)(
             self.user,
             str(data.get("conversation_id") or ""),
             _data_int(data, "message_id", minimum=1),
@@ -329,20 +337,21 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
     async def _on_mm_enqueue(self, data) -> None:
         from apps.matchmaking import services as match_services
 
-        await database_sync_to_async(match_services.enqueue)(
+        await socket_job(match_services.enqueue)(
             self.user, str(data.get("mode") or ""), ai_consent=data.get("ai_consent") is True,
             use_credit=data.get("use_credit") is True,
+            allow_ai_fallback=data.get("allow_ai_fallback", True) is True,
         )
 
     async def _on_mm_cancel(self, data) -> None:
         from apps.matchmaking import services as match_services
 
-        await database_sync_to_async(match_services.cancel)(self.user)
+        await socket_job(match_services.cancel)(self.user)
 
     # -- outbound ---------------------------------------------------------
 
     async def _broadcast_presence(self, conversation_id: str) -> None:
-        online = await database_sync_to_async(presence.online_user_ids)(conversation_id)
+        online = await asyncio.to_thread(presence.online_user_ids, conversation_id)
         await self.channel_layer.group_send(
             f"conv.{conversation_id}",
             {
@@ -363,3 +372,5 @@ class AppConsumer(AsyncJsonWebsocketConsumer):
     async def fanout(self, event) -> None:
         """Single entry point for everything the channel layer delivers."""
         await self.send_json({"type": event["event"], "data": event["data"]})
+        if "follow_up" in event:
+            await self.send_json(event["follow_up"])

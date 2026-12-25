@@ -66,6 +66,7 @@ def _schedule(ticket_id, key, token):
 @shared_task(ignore_result=True)
 def probe_ticket(ticket_id, key, token):
     from apps.matchmaking.models import MatchTicket, TicketState
+
     from .services import assert_available, reserve_usage
 
     if key != ticket_key(ticket_id) or cache.get(key) != token:

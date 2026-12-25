@@ -2,7 +2,6 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
-from django.utils import timezone
 
 from apps.chat import services as chat
 from apps.chat.models import MessageType

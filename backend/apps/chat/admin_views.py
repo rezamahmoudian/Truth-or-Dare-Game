@@ -3,13 +3,13 @@ from urllib.parse import urlencode
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Count, Q, Prefetch
+from django.db.models import Count, Prefetch, Q
 from django.http import FileResponse, Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
-from apps.chat.attachments import private_storage
 from apps.chat import services
+from apps.chat.attachments import private_storage
 from apps.chat.models import Conversation, Message, Participant
 
 
@@ -162,7 +162,7 @@ def review_attachment(request, conversation_id, message_id):
     try:
         file = private_storage().open(message.attachment.name, "rb")
     except FileNotFoundError:
-        raise Http404("attachment not found")
+        raise Http404("attachment not found") from None
     response = FileResponse(
         file,
         as_attachment=False,

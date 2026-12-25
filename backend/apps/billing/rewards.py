@@ -7,13 +7,16 @@ testing against that provider's official sandbox. There is no demo provider.
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
+
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+
 from apps.core.errors import DomainError
+
+from .items import changed_later, snapshot
 from .models import DigitalItem, InventoryGrant, RewardSession
 from .wallets import locked_wallet
-from .items import snapshot, changed_later
 
 
 @dataclass(frozen=True)
@@ -87,7 +90,7 @@ def grant_verified(provider_key, proof: VerifiedReward):
             grant = InventoryGrant.objects.create(user_id=row.user_id, item_id=row.item_id, snapshot=row.snapshot,
                 reward_key=f"ad:{provider_key}:{proof.event_id}", quantity=1, remaining=1)
     except IntegrityError:
-        raise DomainError("reward_conflict", "این مدرک قبلاً برای جایزه استفاده شده است.", 409)
+        raise DomainError("reward_conflict", "این مدرک قبلاً برای جایزه استفاده شده است.", 409) from None
     row.claimed_at, row.event_id, row.grant = now, proof.event_id, grant
     row.save(update_fields=["claimed_at", "event_id", "grant"])
     changed_later(row.user_id)

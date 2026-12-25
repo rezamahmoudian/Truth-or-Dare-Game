@@ -7,12 +7,14 @@ paths will quietly diverge and only one of them will be tested.
 """
 
 import logging
+from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import (
     BigIntegerField,
     Count,
     DateTimeField,
+    Exists,
     F,
     IntegerField,
     OuterRef,
@@ -133,7 +135,7 @@ def conversations_for(
 
 
 def active_participant(user: User, conversation_id) -> Participant:
-    participant = Participant.objects.filter(
+    participant = Participant.objects.select_related("conversation").filter(
         conversation_id=conversation_id, user=user, left_at__isnull=True
     ).first()
     if participant is None:
@@ -284,12 +286,16 @@ def leave(user: User, conversation: Conversation) -> None:
 
 def pair_conversations(a: User, b: User):
     """Only genuine two-person histories; never reuse a former group."""
-    ids = Conversation.objects.annotate(member_count=Count("participants")).filter(
-        member_count=2,
-    ).filter(Q(type=ConversationType.DIRECT) | Q(max_players=2)).values("pk")
-    return Conversation.objects.filter(pk__in=ids).filter(
-        participants__user=a,
-    ).filter(participants__user=b).order_by(F("last_message_at").desc(nulls_last=True), "-created_at")
+    # Restrict by both indexed memberships first. Counting participants in
+    # every historic room for each pair scales with the entire installation.
+    others = Participant.objects.filter(conversation_id=OuterRef("pk")).exclude(user__in=[a, b])
+    return (
+        Conversation.objects.filter(Q(type=ConversationType.DIRECT) | Q(max_players=2))
+        .filter(participants__user=a)
+        .filter(participants__user=b)
+        .filter(~Exists(others))
+        .order_by(F("last_message_at").desc(nulls_last=True), "-created_at")
+    )
 
 
 @transaction.atomic
@@ -301,11 +307,10 @@ def get_or_create_pair(a: User, b: User, *, room=False, preferred_id=None) -> Co
         raise DomainError("blocked", "امکان ارتباط با این کاربر وجود ندارد.", 403)
     candidates = pair_conversations(a, b)
     if preferred_id is not None:
-        from uuid import UUID
         try:
             preferred_id = UUID(str(preferred_id))
         except (ValueError, TypeError):
-            raise DomainError("invalid_conversation", "گفتگو نامعتبر است.", 400)
+            raise DomainError("invalid_conversation", "گفتگو نامعتبر است.", 400) from None
         candidates = candidates.filter(pk=preferred_id)
     conversation = candidates.select_for_update().first()
     if preferred_id is not None and conversation is None:
@@ -447,7 +452,7 @@ def _preview_for(message: Message) -> str:
 @transaction.atomic
 def post_message(
     *,
-    conversation: Conversation,
+    conversation: Conversation | UUID,
     sender: User | None,
     body: str,
     client_id: str = "",
@@ -466,7 +471,17 @@ def post_message(
     """
     answer_turn = None
     if sender is not None:
-        conversation = Conversation.objects.select_for_update().get(pk=conversation.pk)
+        room_id = conversation.pk if isinstance(conversation, Conversation) else conversation
+        conversation = (
+            Conversation.objects.select_for_update(of=("self",))
+            .annotate(ai_deadline=F("aiconversation__expires_at"))
+            .filter(pk=room_id).first()
+        )
+        # Membership can change between a preliminary read and the room lock.
+        # This same list serves authorization and the eventual fan-out.
+        recipients = participant_user_ids(room_id) if conversation else []
+        if sender.pk not in recipients:
+            raise DomainError("not_a_participant", "شما عضو این گفتگو نیستید.", 403)
         if conversation.is_system:
             raise DomainError(
                 "system_conversation_read_only",
@@ -484,10 +499,12 @@ def post_message(
                 if existing.sender_id != sender.pk:
                     raise DomainError("invalid_client_id", "شناسهٔ پیام نامعتبر است.", 409)
                 return existing, False
+    elif not isinstance(conversation, Conversation):
+        raise ValueError("Server-generated messages require a conversation")
     if sender is not None and message_type == MessageType.TEXT:
         # Game transitions lock this same row. Resolve the turn on the server,
         # so stale clients and simultaneous sends cannot answer twice.
-        from apps.game.models import Turn, TurnStatus, SessionStatus
+        from apps.game.models import SessionStatus, Turn, TurnStatus
         candidate = Turn.objects.filter(
             session__conversation=conversation, session__status=SessionStatus.ACTIVE,
         ).select_related("session").order_by("-index").first()
@@ -495,7 +512,7 @@ def post_message(
             answer_turn = candidate
     # A closed room keeps its history but takes no new lines. System messages
     # are exempt so the closing notice itself can be written.
-    if message_type != MessageType.SYSTEM:
+    if message_type != MessageType.SYSTEM and (sender is None or conversation.ai_deadline is not None):
         from apps.ai_players.services import assert_session_open
         assert_session_open(conversation.pk)
     if (
@@ -565,7 +582,7 @@ def post_message(
         if existing is None:
             raise
         if sender is not None and existing.sender_id != sender.pk:
-            raise DomainError("invalid_client_id", "شناسهٔ پیام نامعتبر است.", 409)
+            raise DomainError("invalid_client_id", "شناسهٔ پیام نامعتبر است.", 409) from None
         return existing, False
 
     Conversation.objects.filter(pk=conversation.pk).update(
@@ -582,20 +599,19 @@ def post_message(
     # here spares `message_payload` a SELECT on the busiest path in the app.
     message._prefetched_objects_cache = {"reactions": Reaction.objects.none()}
 
-    recipients = participant_user_ids(conversation.id)
+    if sender is None:
+        recipients = participant_user_ids(conversation.id)
     payload = message_payload(message)
-    transaction.on_commit(lambda: broadcast.to_users(recipients, "chat.message", payload))
+    # Deliver both frames in order using one Redis operation per recipient.
+    conversation_data = conversation_payload(conversation)
+    conversation_data["sender_id"] = message.sender_id
+    transaction.on_commit(lambda: broadcast.to_users(
+        recipients, "chat.message", payload,
+        follow_up={"type": "conv.updated", "data": conversation_data},
+    ))
     if answer_turn is not None:
         from apps.game.services import record_answer
         record_answer(answer_turn, message)
-    # A second, lighter event so a client showing only the chat list does not
-    # have to keep every conversation's message state to reorder the list.
-    conversation_data = conversation_payload(conversation)
-    transaction.on_commit(lambda: broadcast.to_users(
-        recipients,
-        "conv.updated",
-        conversation_data,
-    ))
 
     logger.info(
         "chat.message_sent",
@@ -606,7 +622,7 @@ def post_message(
             "sender_id": sender.pk if sender else None,
         },
     )
-    if sender is not None and not sender.is_ai:
+    if sender is not None and not sender.is_ai and conversation.ai_deadline is not None:
         from apps.ai_players.services import notify
         transaction.on_commit(lambda: notify(conversation.pk))
     return message, True
@@ -658,8 +674,13 @@ def mark_read(user: User, conversation_id, up_to_message_id: int) -> int:
     if up_to_message_id <= participant.last_read_message_id:
         return participant.last_read_message_id
 
-    participant.last_read_message_id = up_to_message_id
-    participant.save(update_fields=["last_read_message_id"])
+    # Updates from multiple tabs may race. Never overwrite a newer cursor.
+    changed = Participant.objects.filter(
+        pk=participant.pk, last_read_message_id__lt=up_to_message_id
+    ).update(last_read_message_id=up_to_message_id)
+    if not changed:
+        participant.refresh_from_db(fields=["last_read_message_id"])
+        return participant.last_read_message_id
 
     broadcast.to_conversation(
         conversation_id,
@@ -681,8 +702,8 @@ def set_reaction(user: User, message_id: int, emoji: str, op: str) -> dict:
     active_participant(user, message.conversation_id)
 
     if op != "remove":
-        from apps.moderation.services import assert_not_blocked
         from apps.ai_players.services import assert_session_open
+        from apps.moderation.services import assert_not_blocked
         assert_not_blocked(user, message.conversation)
         assert_session_open(message.conversation_id)
         if message.conversation.status == ConversationStatus.CLOSED:

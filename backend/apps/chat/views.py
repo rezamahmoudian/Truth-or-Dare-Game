@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from apps.chat import services
 from apps.chat.attachments import inspect_upload, private_storage
 from apps.chat.models import Conversation, Message, MessageType
-from apps.chat.payloads import conversation_payload, message_payload
+from apps.chat.payloads import conversation_payload, history_payload, message_payload
 from apps.core.errors import DomainError
 
 
@@ -128,10 +128,7 @@ class MessageListView(APIView):
             limit=_int_param(request, "limit") or 50,
             cleared_before_id=participant.cleared_before_id,
         )
-        from apps.billing.vip import hydrate
-        messages = list(messages)
-        hydrate(message.sender for message in messages if message.sender_id)
-        return Response([message_payload(message, request.user) for message in messages])
+        return Response(history_payload(messages, request.user))
 
     def post(self, request, conversation_id) -> Response:
         """HTTP fallback for sending.
@@ -140,9 +137,8 @@ class MessageListView(APIView):
         when the connection is down, and so tests can drive chat without a
         WebSocket client.
         """
-        participant = services.active_participant(request.user, conversation_id)
         message, created = services.post_message(
-            conversation=participant.conversation,
+            conversation=conversation_id,
             sender=request.user,
             body=request.data.get("body", ""),
             client_id=str(request.data.get("client_id") or "")[:40],
@@ -240,7 +236,7 @@ class CloseRoomView(APIView):
 
     def post(self, request, conversation_id) -> Response:
         conversation = _require_conversation(conversation_id)
-        services.close_room(request.user, conversation)
+        conversation = services.close_room(request.user, conversation)
         return Response(
             conversation_payload(
                 conversation, participants=services.participants_of(conversation_id)

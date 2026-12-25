@@ -21,7 +21,6 @@ from apps.core.errors import DomainError
 from apps.core.locking import lock_players
 from apps.game import services as game
 from apps.game.models import TurnStatus
-from apps.users.models import User
 
 from .models import AIConversation, AIEncounter, AISettings, DailyUsage, Persona
 
@@ -31,6 +30,10 @@ logger = logging.getLogger("ft.ai")
 def available():
     from .provider import configured
     return bool(settings.AI_PLAYERS_ENABLED and configured())
+
+
+def fallback_enabled():
+    return available() and AISettings.load().fallback_enabled
 
 
 def assert_available(user):

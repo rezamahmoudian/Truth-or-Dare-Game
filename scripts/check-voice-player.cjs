@@ -1,6 +1,6 @@
 // Isolated UI check: real generated audio, mocked private-file HTTP responses.
 // Requires the Vite dev server and Playwright available on NODE_PATH.
-const { chromium } = require("playwright");
+const { launch } = require('./browser.cjs');
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const os = require("node:os");
@@ -17,7 +17,7 @@ function wave() {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  const browser = await launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];

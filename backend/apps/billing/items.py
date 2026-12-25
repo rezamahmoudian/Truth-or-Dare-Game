@@ -1,12 +1,15 @@
 """Server-owned delivery, ownership, appearance and consumable use."""
 from datetime import timedelta
-from django.db import transaction
+
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
+
 from apps.core.errors import DomainError
-from .item_models import CONSUMABLE, EQUIPPABLE, VISUALS
-from .models import DigitalItem, InventoryGrant, ItemUse, UserAppearance, Order
+
+from .item_models import CONSUMABLE, EQUIPPABLE
+from .models import DigitalItem, InventoryGrant, ItemUse, Order, UserAppearance
 from .wallets import locked_wallet, validate_key
 
 
@@ -26,7 +29,7 @@ def purchasable_snapshot(user, product):
     try:
         item.full_clean()
     except ValidationError:
-        raise DomainError("item_unavailable", "تنظیمات این آیتم نیاز به بررسی دارد.", 409)
+        raise DomainError("item_unavailable", "تنظیمات این آیتم نیاز به بررسی دارد.", 409) from None
     if item.kind not in CONSUMABLE:
         if InventoryGrant.objects.filter(user=user, item=item).exists():
             raise DomainError("already_owned", "این آیتم را از قبل داری.", 409)
@@ -170,6 +173,7 @@ def gift_summary(user):
 def leaders(viewer):
     from apps.users.models import User
     from apps.users.payloads import person_payload
+
     from .vip import hydrate
     now = timezone.now()
     since = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)

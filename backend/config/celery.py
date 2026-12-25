@@ -28,6 +28,7 @@ app.conf.beat_schedule = {
     "matchmaking-tick": {
         "task": "apps.matchmaking.tasks.run_matcher",
         "schedule": 2.0,
+        "options": {"expires": 4},
     },
 }
 

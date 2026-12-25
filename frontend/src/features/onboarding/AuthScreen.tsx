@@ -25,7 +25,7 @@ export function AuthScreen() {
   }
   return <main className="auth-screen" dir="rtl">
     <div className="auth-content">
-      <header className="auth-brand"><span className="auth-dice" aria-hidden>🎲</span><h1>بی‌هوا</h1><p>یه بازی، یه آشنایی تازه</p></header>
+      <header className="auth-brand"><span className="auth-dice" aria-hidden>🎲</span><h1>جرأت</h1><p>یه بازی، یه آشنایی تازه</p></header>
       <section className="auth-card" aria-label="ورود و ثبت‌نام">
         <div className="auth-tabs" role="group" aria-label="انتخاب ورود یا ثبت‌نام">
           {([['login', 'ورود'], ['register', 'ثبت‌نام']] as const).map(([key, label]) => <button key={key} type="button" disabled={busy} aria-pressed={mode === key} onClick={() => { setMode(key); setError(""); setPassword(""); setConfirm(""); setShowPassword(false); }}>{label}</button>)}

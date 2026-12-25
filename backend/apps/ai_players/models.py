@@ -109,6 +109,9 @@ class AIEncounter(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["human", "persona"], name="ai_encounter_unique_pair")]
 
+    def __str__(self):
+        return f"بازیکن {self.human_id} / شخصیت {self.persona_id}"
+
 
 class AIConversation(models.Model):
     """Durable work cursor. Queue delivery is a hint; Postgres owns pending work."""

@@ -77,7 +77,8 @@ function ProfileDetails({ userId }: { userId: number }) {
             <button type="button" className="profile-photo-trigger" aria-label={`نمایش عکس پروفایل ${person.display_name}`} onClick={() => setPhotoOpen(true)}><Avatar vip={person.vip} photoUrl={person.avatar_url} avatarKey={person.avatar || "a1"} name={person.display_name} size={104} /><span aria-hidden>⤢</span></button>
             <h2><VipName vip={person.vip}>{person.display_name || person.username}</VipName></h2>{handle && <p dir="ltr" className="profile-handle">{handle}</p>}
             <div className="profile-facts">{person.age != null && <span>{faNum(person.age)} ساله</span>}{person.gender && <span>{person.gender === "F" ? "دختر" : "پسر"}</span>}{city && <span>{city}</span>}</div>
-            {person.joined_at && <p className="profile-joined">همراه بی‌هوا از {new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(person.joined_at))}</p>}
+            {person.is_ai && <p>شخصیت هوش مصنوعی</p>}
+            {person.joined_at && <p className="profile-joined">همراه جرأت از {new Intl.DateTimeFormat("fa-IR", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(person.joined_at))}</p>}
           </div>
           <div className="profile-actions">
             {own ? <Link to="/profile" className="profile-primary-action">ویرایش پروفایل من</Link> : currentRelation === "BLOCKED" ? <p className="text-sm text-muted">ارتباط با این کاربر مسدود است.</p> : <>

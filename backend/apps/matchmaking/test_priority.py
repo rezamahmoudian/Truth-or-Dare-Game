@@ -41,6 +41,34 @@ class GenderQueuePriorityTests(TestCase):
         self.assertEqual(set(Participant.objects.filter(conversation_id=first.conversation_id)
                              .values_list("user_id", flat=True)), {first.user_id, second.user_id})
 
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+    def test_busy_lobby_samples_once_and_checks_blocks_on_every_request(self):
+        viewer = self.ticket("M", self.quick).user
+        other = self.ticket("F", self.quick).user
+        ids = [other.pk, *range(100000, 100300)]
+        with (
+            patch("apps.chat.presence.app_online_ids", return_value=ids) as presence,
+            patch("random.sample", return_value=ids[:256]),
+        ):
+            online, count = services.lobby_presence()
+            self.assertEqual(count, 1)
+            self.assertEqual(services.recently_active(viewer, online=online), [other])
+            Block.objects.create(blocker=other, blocked=viewer)
+            online, _ = services.lobby_presence()
+            self.assertEqual(services.recently_active(viewer, online=online), [])
+            presence.assert_called_once()
+
+    @override_settings(MATCH_MAX_GROUPS_PER_TICK=1)
+    def test_deferred_pairs_remain_queued_for_next_tick(self):
+        for _ in range(4):
+            self.ticket("M", self.quick)
+        first = services._match_once()
+        self.assertEqual(first["deferred_groups"], 1)
+        self.assertEqual(first["matched"], 2)
+        self.assertEqual(MatchTicket.objects.filter(state="QUEUED").count(), 2)
+        self.assertEqual(services._match_once()["matched"], 2)
+        self.assertEqual(Conversation.objects.count(), 2)
+
     def test_girl_in_quick_goes_to_gender_queue_before_older_quick_waiter(self):
         quick = self.ticket("M", self.quick, seconds=15)
         filtered = self.ticket("M", self.girls, seconds=10)

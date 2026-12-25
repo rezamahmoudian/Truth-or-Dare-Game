@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { useChat } from "@/store/chat";
 import * as api from "@/lib/gameApi";
 import type { GameState } from "@/lib/types";
 import { socket } from "@/lib/ws";
@@ -50,14 +51,15 @@ export const useGame = create<GameStore>((set, get) => ({
 
     // The socket carries transitions; a reconnect needs the current truth.
     socket.onResume(() => {
-      for (const conversationId of Object.keys(get().byConversation)) {
-        void get().load(conversationId);
-      }
+      const id = useChat.getState().activeId;
+      if (id) void get().load(id).catch(() => undefined);
     });
   },
 
   async load(conversationId) {
+    const before = get().byConversation[conversationId];
     const state = await api.fetchGameState(conversationId);
+    if (get().byConversation[conversationId] !== before) return;
     set((store) => ({
       byConversation: { ...store.byConversation, [conversationId]: state },
     }));

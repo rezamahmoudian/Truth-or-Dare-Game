@@ -76,7 +76,7 @@ export function CollectionScreen() {
     } catch (e) { setError(e instanceof ApiError ? e.firstMessage ?? "انجام نشد." : "نتیجه نامشخص است؛ دوباره همین اقدام را بررسی کن."); }
     finally { setBusy(null); }
   }
-  return <Screen className="shop-screen" header={<Header title="کلکسیون بی‌هوا" action={<Link className="min-h-11 content-center text-sm" to="/shop">فروشگاه ←</Link>} />} footer={<TabBar />}>
+  return <Screen className="shop-screen" header={<Header title="کلکسیون جرأت" action={<Link className="min-h-11 content-center text-sm" to="/shop">فروشگاه ←</Link>} />} footer={<TabBar />}>
     <div className="shop-content">
       <section className="collection-hero"><span>به سلیقهٔ خودت</span><h1>یه امضا از تو.</h1><p>استایلت رو پیدا کن، به رفیقت هدیه بده<br />و حرف‌های تازه رو شروع کن.</p><i aria-hidden>✧</i></section>
       <div className="collection-filters" aria-label="دسته‌های کلکسیون">{sections.map(section => <button type="button" key={section.key} aria-pressed={section.key === filter} onClick={() => setFilter(section.key)}>{section.title}</button>)}</div>

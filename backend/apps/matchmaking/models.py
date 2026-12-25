@@ -106,7 +106,19 @@ class MatchTicket(models.Model):
     quota_closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        indexes = [models.Index(fields=["state", "created_at"])]
+        indexes = [
+            models.Index(fields=["state", "created_at"]),
+            models.Index(
+                fields=["user", "mode", "quota_consumed_at"],
+                condition=Q(uses_credit=False, quota_consumed_at__isnull=False),
+                name="match_free_usage",
+            ),
+            models.Index(
+                fields=["conversation"],
+                condition=Q(state="MATCHED", quota_consumed_at__isnull=True, quota_closed_at__isnull=True),
+                name="match_pending_room",
+            ),
+        ]
         constraints = [
             # One live request per person. Without this, a client that
             # reconnects and re-enqueues would sit in the queue twice and could

@@ -17,8 +17,10 @@ def recover_payments():
 def refresh_vip_boundaries():
     """Best-effort live decoration updates; API reads remain authoritative."""
     from datetime import timedelta
+
     from django.db.models import Q
     from django.utils import timezone
+
     from .models import VIPSubscription
     from .vip import notify_change
     now = timezone.now()

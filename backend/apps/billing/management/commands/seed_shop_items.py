@@ -1,8 +1,8 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from apps.billing.models import Product, DigitalItem
-from apps.game.models import Prompt
 
+from apps.billing.models import DigitalItem, Product
+from apps.game.models import Prompt
 
 GOODS = [
     ("frame-aurora", "قاب شفق", "FRAME", "aurora", "حلقه‌ای از بنفش و سبز روشن دور عکس تو."),
@@ -82,17 +82,17 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, **options):
         for index, (key, title, kind, visual, description) in enumerate(GOODS):
-            product, _ = Product.objects.get_or_create(key=key, defaults=dict(title=title, description=description, kind="ITEM", credits=0, sort_order=200 + index))
-            DigitalItem.objects.get_or_create(product=product, defaults=dict(kind=kind, visual=visual))
+            product, _ = Product.objects.get_or_create(key=key, defaults={"title": title, "description": description, "kind": "ITEM", "credits": 0, "sort_order": 200 + index})
+            DigitalItem.objects.get_or_create(product=product, defaults={"kind": kind, "visual": visual})
         count = 0
         for index, (key, title, category, questions) in enumerate(PACKS):
-            product, _ = Product.objects.get_or_create(key=f"pack-{key}", defaults=dict(title=title, description="سؤال‌های تازه برای بزرگسالان؛ انتخاب از دکمهٔ بازی در چت. محتوای پایه همچنان رایگان است.", kind="ITEM", credits=0, sort_order=250 + index))
-            item, _ = DigitalItem.objects.get_or_create(product=product, defaults=dict(kind="PACK", visual="cards"))
+            product, _ = Product.objects.get_or_create(key=f"pack-{key}", defaults={"title": title, "description": "سؤال‌های تازه برای بزرگسالان؛ انتخاب از دکمهٔ بازی در چت. محتوای پایه همچنان رایگان است.", "kind": "ITEM", "credits": 0, "sort_order": 250 + index})
+            item, _ = DigitalItem.objects.get_or_create(product=product, defaults={"kind": "PACK", "visual": "cards"})
             for text in questions:
-                _, created = Prompt.objects.get_or_create(text=text, defaults=dict(pack=item, type="TRUTH", category=category,
-                    intensity=2, is_active=False, review_status="PENDING"))
+                _, created = Prompt.objects.get_or_create(text=text, defaults={"pack": item, "type": "TRUTH", "category": category,
+                    "intensity": 2, "is_active": False, "review_status": "PENDING"})
                 count += created
-            _, created = Prompt.objects.get_or_create(text=PACK_DARES[index], defaults=dict(pack=item, type="DARE", category=category,
-                intensity=2, is_active=False, review_status="PENDING"))
+            _, created = Prompt.objects.get_or_create(text=PACK_DARES[index], defaults={"pack": item, "type": "DARE", "category": category,
+                "intensity": 2, "is_active": False, "review_status": "PENDING"})
             count += created
         self.stdout.write(self.style.SUCCESS(f"26 draft items ready; {count} new prompts await review. No prices, orders or grants created."))

@@ -5,8 +5,8 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
-from apps.chat.models import Conversation, Participant, Message
-from apps.users.models import User, hash_device_token
+from apps.chat.models import Conversation, Message, Participant
+from apps.users.models import User
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -63,12 +63,16 @@ class AccountAccessTests(TestCase):
         user = User.objects.create_user(username="existing", password=self.password, is_guest=False)
         def login(username="existing", password=None):
             return self.client.post("/api/auth/login/", {"username": username, "password": password or self.password})
-        wrong = login(password="bad"); missing = login(username="missing")
+        wrong = login(password="bad")
+        missing = login(username="missing")
         self.assertEqual(wrong.status_code, 401)
         self.assertEqual(wrong.data, missing.data)
-        user.is_active = False; user.save()
+        user.is_active = False
+        user.save()
         self.assertEqual(login().status_code, 401)
-        user.is_active = True; user.is_ai = True; user.save()
+        user.is_active = True
+        user.is_ai = True
+        user.save()
         self.assertEqual(login().status_code, 401)
         self.assertEqual(User.objects.count(), 1)
 
@@ -101,6 +105,7 @@ class AccountAccessTests(TestCase):
     @override_settings(REST_FRAMEWORK={"DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"], "DEFAULT_THROTTLE_RATES": {"auth": "2/min"}})
     def test_login_is_rate_limited(self):
         from unittest.mock import patch
+
         from rest_framework.throttling import ScopedRateThrottle
         with patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"auth": "2/min"}):
             for _ in range(2):

@@ -1,8 +1,10 @@
 import { create } from "zustand";
 
+import { ApiError } from "@/lib/auth";
 import * as api from "@/lib/chatApi";
 import type { AnyMessage, Conversation, Message } from "@/lib/types";
 import { isPending } from "@/lib/types";
+import { useSession } from "@/store/session";
 import { socket, type SocketStatus } from "@/lib/ws";
 
 const TYPING_TTL_MS = 4000;
@@ -44,11 +46,21 @@ function mergeMessage(existing: AnyMessage[], incoming: Message): AnyMessage[] {
     : -1;
   if (byClientId >= 0) {
     const next = [...existing];
+    if (next[byClientId]?.is_deleted && !incoming.is_deleted) return existing;
     next[byClientId] = incoming;
     return next;
   }
 
-  if (existing.some((m) => !isPending(m) && m.id === incoming.id)) return existing;
+  const byId = existing.findIndex((m) => !isPending(m) && m.id === incoming.id);
+  if (byId >= 0) {
+    if (!incoming.is_deleted) return existing;
+    const next = [...existing];
+    next[byId] = incoming;
+    return next;
+  }
+
+  const tail = existing.at(-1);
+  if (!tail || (!isPending(tail) && tail.id < incoming.id)) return [...existing, incoming];
 
   const next = [...existing, incoming];
   next.sort((a, b) => {
@@ -93,6 +105,33 @@ type ChatState = {
 };
 
 let wired = false;
+let roomVersion = 0;
+let recoveryVersion = 0;
+let recoveryCursor: number | undefined;
+let readTimer: number | undefined;
+let pendingRead: { conversation_id: string; up_to_message_id: number } | undefined;
+let listRequest = 0;
+
+function flushRead() {
+  window.clearTimeout(readTimer);
+  readTimer = undefined;
+  if (pendingRead) socket.send("chat.read", pendingRead);
+  pendingRead = undefined;
+}
+
+function mergePage(existing: AnyMessage[], page: Message[]): AnyMessage[] {
+  // Keep socket events that arrived during the request, including deletions.
+  const seen = new Map(existing.filter(m => !isPending(m)).map(m => [m.id, m]));
+  const clients = new Set(page.map(m => m.client_id).filter(Boolean));
+  for (const message of page) {
+    if (!seen.has(message.id) || message.is_deleted) seen.set(message.id, message);
+  }
+  const pending = existing.filter(m => isPending(m) && !clients.has(m.client_id));
+  return [...seen.values(), ...pending].sort((a, b) => {
+    if (!isPending(a) && !isPending(b)) return a.id - b.id;
+    return (Number(isActivePending(a)) - Number(isActivePending(b))) || messageTime(a) - messageTime(b);
+  });
+}
 
 export const useChat = create<ChatState>((set, get) => ({
   status: "idle",
@@ -114,6 +153,20 @@ export const useChat = create<ChatState>((set, get) => ({
         case "chat.message": {
           const message = data as unknown as Message;
           const conversationId = message.conversation_id;
+          if (get().activeId !== conversationId) {
+            // A late acknowledgement still clears its pending bubble. Inactive
+            // rooms keep no growing copy of the server's history.
+            if (message.client_id && get().messages[conversationId]?.length) {
+              set(state => {
+                const messages = { ...state.messages };
+                const rest = messages[conversationId]?.filter(m => m.client_id !== message.client_id);
+                if (rest?.length) messages[conversationId] = rest;
+                else delete messages[conversationId];
+                return { messages };
+              });
+            }
+            break;
+          }
           set((state) => ({
             messages: {
               ...state.messages,
@@ -133,6 +186,15 @@ export const useChat = create<ChatState>((set, get) => ({
           const incoming = data as unknown as Conversation;
           set((state) => {
             const existing = state.conversations.find((c) => c.id === incoming.id);
+            if (data.preview_only) {
+              return { conversations: state.conversations.map(c =>
+                c.id === incoming.id && c.last_message_at === incoming.last_message_at
+                  ? { ...c, last_message_preview: incoming.last_message_preview } : c) };
+            }
+            if (existing?.last_message_at && incoming.last_message_at &&
+                existing.last_message_at > incoming.last_message_at) return {};
+            const increment = data.sender_id !== useSession.getState().user?.id
+              && incoming.last_message_at !== existing?.last_message_at;
             const merged: Conversation = {
               ...incoming,
               // The socket payload carries no participants or per-user unread;
@@ -141,7 +203,7 @@ export const useChat = create<ChatState>((set, get) => ({
               unread_count:
                 state.activeId === incoming.id
                   ? 0
-                  : (existing?.unread_count ?? 0) + 1,
+                  : (existing?.unread_count ?? 0) + Number(increment),
             };
             const rest = state.conversations.filter((c) => c.id !== incoming.id);
             return { conversations: [merged, ...rest] };
@@ -272,53 +334,109 @@ export const useChat = create<ChatState>((set, get) => ({
       }
     });
 
-    // After a reconnect, ask for everything that happened while the socket was
-    // down. The server hands back only ids greater than the last one held, so
-    // this is cheap even after a long outage.
     socket.onResume(() => {
-      void get().loadConversations();
-      const activeId = get().activeId;
-      if (!activeId) return;
-      void api
-        .fetchMessages(activeId, { after: lastServerId(get().messages[activeId]) })
-        .then((missed) => {
-          if (!missed.length) return;
-          set((state) => ({
-            messages: {
-              ...state.messages,
-              [activeId]: missed.reduce(mergeMessage, state.messages[activeId] ?? []),
-            },
-          }));
-        });
+      void get().loadConversations().catch(() => undefined);
+      const id = get().activeId;
+      if (!id) return;
+      const version = ++recoveryVersion;
+      // The cursor belongs to this backfill, not to a concurrent live frame.
+      recoveryCursor ??= lastServerId(get().messages[id]);
+      const recover = async () => {
+        while (version === recoveryVersion && get().activeId === id) {
+          const after = recoveryCursor ?? 0;
+          let page: Message[];
+          try {
+            page = await api.fetchMessages(id, { after, limit: 100 });
+          } catch (error) {
+            if (version !== recoveryVersion) return;
+            if (error instanceof ApiError && [400, 401, 403, 404, 410].includes(error.status)) {
+              recoveryCursor = undefined;
+              return;
+            }
+            window.setTimeout(() => void recover(), 5000 + Math.random() * 2000);
+            return;
+          }
+          if (version !== recoveryVersion || get().activeId !== id) return;
+          if (page.length) {
+            set(state => ({ messages: { ...state.messages,
+              [id]: mergePage(state.messages[id] ?? [], page),
+            }}));
+          }
+          const last = page.at(-1)?.id ?? after;
+          if (page.length < 100 || last <= after) {
+            recoveryCursor = undefined;
+            get().markRead(id);
+            return;
+          }
+          recoveryCursor = last;
+        }
+      };
+      void recover();
     });
 
     socket.connect();
   },
 
   async loadConversations() {
+    const request = ++listRequest;
+    const before = new Map(get().conversations.map(c => [c.id, c]));
     const conversations = await api.listConversations();
-    set({ conversations });
+    if (request !== listRequest) return;
+    set(state => {
+      const changed = state.conversations.filter(c => before.get(c.id) !== c);
+      const updates = new Map(changed.map(c => [c.id, c]));
+      const present = new Set(conversations.map(c => c.id));
+      return { conversations: [
+        ...changed.filter(c => !present.has(c.id) && !before.has(c.id)),
+        ...conversations.map(c => {
+          const newer = updates.get(c.id);
+          return newer?.last_message_at && newer.last_message_at >= (c.last_message_at ?? "")
+            ? { ...newer, participants: c.participants } : c;
+        }),
+      ] };
+    });
   },
 
   async openConversation(id) {
-    set({ activeId: id, loadingHistory: true });
+    const version = ++roomVersion;
+    ++recoveryVersion;
+    recoveryCursor = undefined;
+    set(state => ({ activeId: id, loadingHistory: true,
+      messages: { ...state.messages, [id]: (state.messages[id] ?? []).filter(isPending) },
+    }));
     socket.subscribe(id);
     try {
       const history = await api.fetchMessages(id, { limit: 50 });
+      if (version !== roomVersion) return;
       set((state) => ({
-        messages: { ...state.messages, [id]: history },
+        messages: { ...state.messages, [id]: mergePage(state.messages[id] ?? [], history) },
         loadingHistory: false,
       }));
       get().markRead(id);
     } catch {
-      set({ loadingHistory: false });
+      if (version === roomVersion) set({ loadingHistory: false });
     }
   },
 
   closeConversation() {
     const id = get().activeId;
+    ++roomVersion;
+    ++recoveryVersion;
+    flushRead();
     if (id) socket.unsubscribe(id);
-    set({ activeId: null });
+    set(state => {
+      const messages = { ...state.messages };
+      const online = { ...state.online };
+      const typing = { ...state.typing };
+      if (id) {
+        const pending = messages[id]?.filter(isPending);
+        if (pending?.length) messages[id] = pending;
+        else delete messages[id];
+        delete online[id];
+        delete typing[id];
+      }
+      return { activeId: null, loadingHistory: false, messages, typing, online };
+    });
   },
 
   async loadOlder(id) {
@@ -326,10 +444,11 @@ export const useChat = create<ChatState>((set, get) => ({
     const first = list.find((message) => !isPending(message));
     if (!first || isPending(first)) return;
 
+    const version = roomVersion;
     const older = await api.fetchMessages(id, { before: first.id, limit: 50 });
-    if (!older.length) return;
+    if (version !== roomVersion || !older.length) return;
     set((state) => ({
-      messages: { ...state.messages, [id]: [...older, ...(state.messages[id] ?? [])] },
+      messages: { ...state.messages, [id]: mergePage(state.messages[id] ?? [], older) },
     }));
   },
 
@@ -365,7 +484,7 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   receiveMessage(message) {
-    set((state) => ({ messages: {
+    if (get().activeId === message.conversation_id) set((state) => ({ messages: {
       ...state.messages,
       [message.conversation_id]: mergeMessage(state.messages[message.conversation_id] ?? [], message),
     } }));
@@ -417,7 +536,11 @@ export const useChat = create<ChatState>((set, get) => ({
   markRead(id) {
     const upTo = lastServerId(get().messages[id]);
     if (!upTo) return;
-    socket.send("chat.read", { conversation_id: id, up_to_message_id: upTo });
+    if (recoveryCursor !== undefined) return;
+    if (pendingRead && pendingRead.conversation_id !== id) flushRead();
+    pendingRead = { conversation_id: id, up_to_message_id: upTo };
+    readTimer ??= window.setTimeout(flushRead, 1000);
+    if (!get().conversations.some(c => c.id === id && c.unread_count)) return;
     set((state) => ({
       conversations: state.conversations.map((c) =>
         c.id === id ? { ...c, unread_count: 0 } : c,
@@ -427,6 +550,7 @@ export const useChat = create<ChatState>((set, get) => ({
 
   async deleteConversation(id) {
     await api.deleteConversation(id);
+    ++listRequest;
     set((state) => ({
       conversations: state.conversations.filter((c) => c.id !== id),
       messages: Object.fromEntries(

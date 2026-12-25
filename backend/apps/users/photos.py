@@ -41,7 +41,7 @@ def encode_photo(upload):
                 clean.save(output, "JPEG", quality=88, optimize=True)
                 return output.getvalue()
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise DomainError("invalid_photo", "عکس معتبر JPG، PNG یا WebP انتخاب کن (حداکثر ۲۰ مگاپیکسل).")
+        raise DomainError("invalid_photo", "عکس معتبر JPG، PNG یا WebP انتخاب کن (حداکثر ۲۰ مگاپیکسل).") from None
 
 
 def delete_photo(name):
@@ -95,7 +95,7 @@ class ProfilePhotoFileView(APIView):
         try:
             file = private_storage().open(f"avatars/{filename}", "rb")
         except FileNotFoundError:
-            raise Http404
+            raise Http404 from None
         response = FileResponse(file, content_type="image/jpeg")
         response["Cache-Control"] = "no-cache"
         response["X-Content-Type-Options"] = "nosniff"

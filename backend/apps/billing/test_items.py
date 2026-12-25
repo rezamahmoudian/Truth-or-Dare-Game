@@ -3,20 +3,29 @@ from datetime import date, timedelta
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
+
 from django.core.exceptions import ValidationError
-from django.db import connections, IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
-from apps.chat.models import Conversation, Participant, Message
+
 from apps.chat import services as chat
+from apps.chat.models import Conversation, Message, Participant
 from apps.core.errors import DomainError
-from apps.game.models import GameSession, Prompt
 from apps.game import services as game
+from apps.game.models import GameSession, Prompt
 from apps.users.models import Block
-from .tests import Fixtures
-from .models import DigitalItem, InventoryGrant, ItemUse, Product, ProductOffer, UserAppearance, RewardSession
+
 from . import items, rewards, services, vip
+from .models import (
+    DigitalItem,
+    InventoryGrant,
+    ItemUse,
+    Product,
+    ProductOffer,
+)
+from .tests import Fixtures
 
 
 class ItemFixtures(Fixtures):
@@ -353,6 +362,8 @@ class RewardTests(ItemFixtures, TestCase):
             self.assertEqual(conflict.exception.code, "reward_conflict")
             with patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(days=1)):
                 new = rewards.start(self.user)
-            with patch("django.utils.timezone.now", return_value=new.expires_at):
-                with self.assertRaises(DomainError):
-                    rewards.grant_verified("test", rewards.VerifiedReward(str(new.pk), "event-2"))
+            with (
+                patch("django.utils.timezone.now", return_value=new.expires_at),
+                self.assertRaises(DomainError),
+            ):
+                rewards.grant_verified("test", rewards.VerifiedReward(str(new.pk), "event-2"))

@@ -63,8 +63,8 @@ MODES = [
     },
     {
         "key": "deep",
-        "title": "گفتگوی عمیق",
-        "subtitle": "سؤال‌های جدی‌تر",
+        "title": "هم‌صحبت پیدا کن",
+        "subtitle": "برای حرف‌های جدی‌تر",
         "emoji": "🌙",
         "accent": "purple",
         "size_min": 2,
@@ -79,14 +79,18 @@ MODES = [
 class Command(BaseCommand):
     help = "Create or refresh the match modes. Safe to re-run."
 
+    def add_arguments(self, parser):
+        parser.add_argument("--missing-only", action="store_true", help="Preserve edited modes.")
+
     def handle(self, *args, **options) -> None:
+        upsert = MatchMode.objects.get_or_create if options["missing_only"] else MatchMode.objects.update_or_create
         created = updated = 0
         for spec in MODES:
-            _, was_created = MatchMode.objects.update_or_create(
+            _, was_created = upsert(
                 key=spec["key"], defaults=spec
             )
             created += was_created
-            updated += not was_created
+            updated += not (was_created or options["missing_only"])
 
         self.stdout.write(
             self.style.SUCCESS(

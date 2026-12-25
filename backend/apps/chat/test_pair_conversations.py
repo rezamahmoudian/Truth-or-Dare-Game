@@ -6,14 +6,14 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.chat import services as chat
-from apps.chat.models import Conversation, Participant, Message
+from apps.chat.models import Conversation, Message, Participant
+from apps.core.errors import DomainError
 from apps.game import services as game
 from apps.game.models import GameSession
 from apps.matchmaking import services as matchmaking
 from apps.matchmaking.models import MatchMode, MatchTicket
 from apps.users import invitations, social
-from apps.users.models import User, Block
-from apps.core.errors import DomainError
+from apps.users.models import Block, User
 
 
 @override_settings(AI_PLAYERS_ENABLED=False, CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -24,9 +24,12 @@ class PairConversationTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.a)
         for target in ("apps.chat.broadcast.to_users", "apps.chat.broadcast.to_conversation"):
-            mock = patch(target); mock.start(); self.addCleanup(mock.stop)
+            mock = patch(target)
+            mock.start()
+            self.addCleanup(mock.stop)
         mock = patch("apps.chat.presence.app_online_ids", return_value=[self.a.pk, self.b.pk, self.c.pk])
-        mock.start(); self.addCleanup(mock.stop)
+        mock.start()
+        self.addCleanup(mock.stop)
         self.mode = MatchMode.objects.create(key="pair-quick", title="pair", size_min=2, size_max=2)
 
     def room(self, users=None, **kwargs):
@@ -38,7 +41,8 @@ class PairConversationTests(TestCase):
         tickets = [MatchTicket.objects.create(user=u, mode=self.mode, my_gender=u.gender) for u in [self.a, self.b]]
         room = matchmaking._commit_group(tickets)
         for t in tickets:
-            t.refresh_from_db(); self.assertEqual(t.conversation_id, room.pk)
+            t.refresh_from_db()
+            self.assertEqual(t.conversation_id, room.pk)
             self.assertEqual(t.state, "MATCHED")
         return room
 
@@ -128,7 +132,8 @@ class PairConversationTests(TestCase):
         room = self.room(status="CLOSED")
         Participant.objects.filter(conversation=room, user=self.a).update(left_at=timezone.now(), hidden_at=timezone.now(), cleared_before_id=123)
         self.assertEqual(self.match().pk, room.pk)
-        room.refresh_from_db(); self.assertEqual(room.status, "ACTIVE")
+        room.refresh_from_db()
+        self.assertEqual(room.status, "ACTIVE")
         p = Participant.objects.get(conversation=room, user=self.a)
         self.assertIsNone(p.left_at)
         self.assertEqual(p.cleared_before_id, 123)
@@ -165,5 +170,6 @@ class PairConversationTests(TestCase):
             self.client.force_authenticate(self.b)
             response = self.client.post(f"/api/game-invitations/{row.pk}/accept/", {"conversation_id": target})
             self.assertIn(response.status_code, [400, 403])
-            row.refresh_from_db(); self.assertEqual(row.status, "PENDING")
+            row.refresh_from_db()
+            self.assertEqual(row.status, "PENDING")
         self.assertFalse(GameSession.objects.exists())

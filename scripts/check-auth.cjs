@@ -1,15 +1,17 @@
 // Browser auth regression checks. All API requests are mocked; no live accounts are created.
-const { chromium } = require('playwright');
+const { launch } = require('./browser.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await launch();
   const me = { id: 8001, username: 'returning', display_name: 'رضا', avatar: 'a3', age: 27, gender: 'M', birth_date: '1998-01-01', bio: '', is_guest: false, is_onboarded: true, can_change_gender: true, streak_days: 0 };
   const errors = [];
   async function setup(tokens = {}, scenario = '') {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await context.addInitScript(values => { for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value); }, tokens);
+    // Fixture tokens must never be sent to a real WebSocket endpoint.
+    await context.routeWebSocket("**/ws/", socket => socket.send(JSON.stringify({type:"ready",data:{user_id:me.id}})));
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
     const calls = [];
@@ -84,7 +86,7 @@ const os = require('node:os');
       assert.equal(await page.locator('.auth-screen').count(),1);
       await page.getByLabel('رمز عبور',{exact:true}).fill('correct-password');
       await page.getByRole('button',{name:'ورود به حساب',exact:true}).click();
-      await page.getByText('امروز چقدر',{exact:false}).waitFor();
+      await page.locator('.lobby-motto').waitFor();
       assert.equal(await page.getByText('اسمت چیه؟',{exact:true}).count(),0);
       assert.equal(await page.evaluate(()=>localStorage.getItem('ft.access')),'login-access');
       assert.equal(calls.filter(c=>c.path.includes('/register/')||c.path.includes('/guest/')).length,0);
@@ -109,7 +111,7 @@ const os = require('node:os');
       await page.getByRole('button',{name:'ادامه',exact:true}).click();
       await page.getByText('تاریخ تولدت؟',{exact:true}).waitFor();
       await page.getByRole('button',{name:'شروع',exact:true}).click();
-      await page.getByText('امروز چقدر',{exact:false}).waitFor();
+      await page.locator('.lobby-motto').waitFor();
       assert.equal(calls.filter(c=>c.path==='/api/auth/register/').length,1);
       assert.equal(calls.filter(c=>c.path==='/api/users/me/'&&c.method==='PATCH').length,3);
       await context.close(); console.log('PASS registration follows existing name/avatar, gender and birth-date flow');
@@ -121,7 +123,7 @@ const os = require('node:os');
       else if(scenario.includes('offline')) {
         await page.getByRole('button',{name:'تلاش دوباره',exact:true}).waitFor();
         assert.equal(await page.evaluate(()=>localStorage.getItem('ft.refresh')),'saved-refresh','temporary failure preserves session');
-      } else await page.getByText('امروز چقدر',{exact:false}).waitFor();
+      } else await page.locator('.lobby-motto').waitFor();
       assert.equal(calls.filter(c=>c.path==='/api/auth/guest/').length,0);
       await context.close(); console.log('PASS session recovery '+scenario);
     }

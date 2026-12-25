@@ -2,10 +2,27 @@ from django.contrib import admin
 from django.urls import path
 from django.utils.html import format_html
 
-from .models import Entitlement, MatchCreditReservation, Order, PaymentAttempt, PaymentCheckout, Product, ProductOffer, VIPSubscription, Wallet, WalletLedger, SupportOperation, VIPSpotlight
-from .admin_views import dashboard, support_view, support_url
-from .models import DigitalItem, InventoryGrant, ItemUse, UserAppearance, RewardSession
+from .admin_views import dashboard, support_url, support_view
 from .item_models import VISUALS
+from .models import (
+    DigitalItem,
+    Entitlement,
+    InventoryGrant,
+    ItemUse,
+    MatchCreditReservation,
+    Order,
+    PaymentAttempt,
+    PaymentCheckout,
+    Product,
+    ProductOffer,
+    RewardSession,
+    SupportOperation,
+    UserAppearance,
+    VIPSpotlight,
+    VIPSubscription,
+    Wallet,
+    WalletLedger,
+)
 
 
 @admin.register(DigitalItem)

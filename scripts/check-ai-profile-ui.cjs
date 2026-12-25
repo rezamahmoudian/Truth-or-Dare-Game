@@ -1,11 +1,11 @@
 // Isolated UI check with fixture profiles; no accounts or real messages created.
-const { chromium } = require("playwright");
+const { launch } = require('./browser.cjs');
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const os = require("node:os");
 
 (async () => {
-  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  const browser = await launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];
@@ -32,17 +32,17 @@ const os = require("node:os");
     </script></body></html>` }));
     await page.goto("http://localhost:5173/__ai-ui");
     await page.getByText("رها نیک‌منش",{exact:true}).waitFor();
-    const start = page.getByRole("button",{name:"شروع بازی با AI",exact:true});
+    const start = page.getByRole("button",{name:"شروع بازی با هوش مصنوعی",exact:true});
     assert.equal(await start.isDisabled(),true);
     assert.equal(await page.locator("article").count(),3);
-    await page.getByText("اتصال هنوز توسط مدیر فعال نشده است.").waitFor();
+    await page.getByText("این حالت بازی فعلاً در دسترس نیست.").waitFor();
     console.log("PASS profiles and unavailable configuration render clearly");
     enabled=true;
     await page.reload();
     await page.getByText("رها نیک‌منش",{exact:true}).waitFor();
     assert.equal(await start.isEnabled(),true);
     assert.equal(await page.evaluate(()=>window.started),0);
-    assert.equal(await page.getByText(/این شخصیت‌ها انسان واقعی نیستند/).count(), 0);
+    assert.equal(await page.getByText(/با یکی از شخصیت‌های هوش مصنوعی/).count(), 1);
     await start.scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(os.tmpdir(),"ft-ai-personas.png")});
     await start.click();
@@ -56,11 +56,11 @@ const os = require("node:os");
     const submitted = [];
     await page.route("**/api/lobby/", route => route.fulfill({json:{modes,online_count:0,active_people:[],ai_settings:settings}}));
     await page.route("**/api/game-invitations/", route => route.fulfill({json:{incoming:[],outgoing:[],ready:[]}}));
-    await page.route("**/api/match/", route => {
+    await page.route("**/api/match/**", route => {
       if (route.request().method() === "POST") {
         const data = route.request().postDataJSON(); submitted.push(data);
         return route.fulfill({json:{id:submitted.length,mode:data.mode,state:"QUEUED",widened:false,waited_seconds:0,queue_size:1,
-          ai_fallback_at:settings.fallback_enabled && data.mode === "quick" ? new Date(Date.now()+240000).toISOString() : null}});
+          ai_fallback_at:settings.fallback_enabled && data.allow_ai_fallback && data.mode === "quick" ? new Date(Date.now()+240000).toISOString() : null}});
       }
       return route.fulfill({json:{state:"IDLE"}});
     });
@@ -78,24 +78,25 @@ const os = require("node:os");
     </script></body></html>`}));
     await page.goto("http://localhost:5173/__ai-lobby");
     await page.getByRole("button",{name:/بازی سریع/}).waitFor();
-    assert.equal(await page.getByRole("checkbox").count(),0);
+    assert.equal(await page.getByRole("checkbox").isChecked(),false);
     await page.getByRole("button",{name:/بازی سریع/}).click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).ai_consent,false);
+    assert.equal(submitted.at(-1).allow_ai_fallback,false);
     await page.getByRole("button",{name:"انصراف",exact:true}).click();
+    await page.getByRole("checkbox").check();
     await page.getByRole("button",{name:/بازی سریع/}).click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).ai_consent,false);
+    assert.equal(submitted.at(-1).allow_ai_fallback,true);
     await page.getByRole("button",{name:"انصراف",exact:true}).click();
     await page.getByRole("button",{name:/بازی گروهی/}).click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).ai_consent,false);
+    assert.equal(submitted.at(-1).allow_ai_fallback,false);
     settings.fallback_enabled=false;
     await page.reload();
     await page.getByRole("button",{name:/بازی سریع/}).waitFor();
     assert.equal(await page.getByText(/مدت جلسه تصادفی بین/).count(),0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     assert.deepEqual(errors,[]);
-    console.log("PASS automatic fallback, no checkbox, group exclusion and mobile layout");
+    console.log("PASS optional fallback, explicit checkbox, group exclusion and mobile layout");
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1});

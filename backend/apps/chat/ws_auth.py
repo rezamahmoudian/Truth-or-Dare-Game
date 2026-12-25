@@ -9,18 +9,18 @@ The query-string form is still accepted because command-line clients and load
 tests need a way in, but production access logs should strip it.
 """
 
-from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
 from django.contrib.auth.models import AnonymousUser
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
+from apps.chat.executor import socket_job
 from apps.users.models import User
 
 SUBPROTOCOL = "ft.jwt"
 
 
-@database_sync_to_async
+@socket_job
 def _user_from_token(raw_token: str):
     try:
         token = AccessToken(raw_token)

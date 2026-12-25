@@ -10,7 +10,7 @@ from apps.core.errors import DomainError
 from apps.core.locking import lock_players
 from apps.game import services as game
 from apps.matchmaking.models import MatchTicket, TicketState
-from apps.users.models import GameInvitation, User
+from apps.users.models import GameInvitation
 from apps.users.payloads import person_payload
 from apps.users.social import _resolve
 
@@ -39,10 +39,14 @@ def lists(user):
     from apps.billing.vip import hydrate
     rows = list(rows)
     hydrate(person for row in rows for person in (row.from_user, row.to_user))
+    active = set(Participant.objects.filter(
+        user=user, left_at__isnull=True,
+        conversation_id__in=[row.conversation_id for row in rows if row.status == "ACCEPTED"],
+    ).values_list("conversation_id", flat=True))
     ready_conversations = set()
     for row in rows:
         if row.status == "ACCEPTED":
-            if not Participant.objects.filter(conversation_id=row.conversation_id, user=user, left_at__isnull=True).exists():
+            if row.conversation_id not in active:
                 continue
             if row.conversation_id in ready_conversations:
                 continue

@@ -12,6 +12,7 @@ from apps.chat.models import Conversation
 from apps.matchmaking import services as matchmaking
 from apps.matchmaking.models import MatchMode
 from apps.users.models import User
+
 from . import services
 from .models import AIConversation, AIEncounter, Persona
 
@@ -90,10 +91,12 @@ class LifetimeEncounterTests(TestCase):
         self.assertFalse(services.match_ticket(ticket))
         self.assertFalse(AIEncounter.objects.exists())
         self.probe.return_value = True
-        with self.assertRaises(RuntimeError):
-            with transaction.atomic():
-                self.assertTrue(services.match_ticket(ticket))
-                raise RuntimeError("rollback")
+        with (
+            self.assertRaises(RuntimeError),
+            transaction.atomic(),
+        ):
+            self.assertTrue(services.match_ticket(ticket))
+            raise RuntimeError("rollback")
         self.assertFalse(AIEncounter.objects.exists())
         self.assertTrue(services.eligible_personas(self.human).filter(pk=persona.pk).exists())
 

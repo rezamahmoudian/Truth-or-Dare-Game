@@ -60,11 +60,13 @@ class PublicProfileTests(TestCase):
     def test_no_one_can_edit_another_players_profile(self):
         response = self.client.patch(f"/api/people/{self.other.pk}/", {"city": "changed"}, format="json")
         self.assertEqual(response.status_code, 405)
-        self.other.refresh_from_db(); self.assertEqual(self.other.city, "")
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.city, "")
 
     def test_missing_and_inactive_users_and_authentication(self):
         self.assertEqual(self.client.get("/api/people/999999/").status_code, 404)
-        self.other.is_active = False; self.other.save()
+        self.other.is_active = False
+        self.other.save()
         self.assertEqual(self.client.get(f"/api/people/{self.other.pk}/").status_code, 404)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(f"/api/people/{self.user.pk}/").status_code, 401)

@@ -9,14 +9,15 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.chat.payloads import user_payload
 from apps.core.errors import DomainError
 from apps.matchmaking.models import MatchTicket
 from apps.matchmaking.services import _form_groups, _prioritise, recently_active
 from apps.users.models import Block, User
 from apps.users.payloads import person_payload
-from apps.chat.payloads import user_payload
-from . import services, support, vip, wallets
-from .models import Product, ProductOffer, VIPSubscription, VIPSpotlight
+
+from . import support, vip
+from .models import Product, ProductOffer, VIPSpotlight, VIPSubscription
 from .tests import Fixtures
 
 
@@ -108,9 +109,11 @@ class VIPTests(VIPFixtures, TestCase):
         self.assertEqual(vip.activate_spotlight(user=self.user, idempotency_key="spot").pk, row.pk)
         self.assertEqual(row.ends_at - row.starts_at, timedelta(minutes=15))
         self.assertEqual(vip.membership(self.user)["spotlight"]["remaining"], 0)
-        with patch("django.utils.timezone.now", return_value=row.ends_at + timedelta(seconds=1)):
-            with self.assertRaises(DomainError) as caught:
-                vip.activate_spotlight(user=self.user, idempotency_key="again")
+        with (
+            patch("django.utils.timezone.now", return_value=row.ends_at + timedelta(seconds=1)),
+            self.assertRaises(DomainError) as caught,
+        ):
+            vip.activate_spotlight(user=self.user, idempotency_key="again")
         self.assertEqual(caught.exception.code, "spotlight_used")
         next_period = self.buy_vip()
         with patch("django.utils.timezone.now", return_value=next_period.starts_at):

@@ -86,7 +86,7 @@ export function ShopScreen({ previewPrices }: { previewPrices?: Record<string, n
     <TabBar />
   </>}>
     <div className="shop-content" ref={panel}>
-      {!preview && <Link to="/shop/items" className="shop-vip-teaser"><span className="text-3xl" aria-hidden>✧</span><div><strong>کلکسیون بی‌هوا</strong><span>استایل، هدیه و سؤال‌های تازه</span></div><ShopIcon kind="arrow" size={19} /></Link>}
+      {!preview && <Link to="/shop/items" className="shop-vip-teaser"><span className="text-3xl" aria-hidden>✧</span><div><strong>کلکسیون جرأت</strong><span>استایل، هدیه و سؤال‌های تازه</span></div><ShopIcon kind="arrow" size={19} /></Link>}
       {!preview && catalogError && <div className="shop-launch-note" role="alert"><span />{catalogError}<button type="button" className="shop-text-button" disabled={catalogLoading} onClick={() => setCatalogRetry(value => value + 1)}>تلاش دوباره</button></div>}
       {preview ? <div className="shop-preview-banner"><span>پیش‌نمایش طراحی</span><p>قیمت‌ها و موجودی نمونه‌اند؛ خرید واقعی انجام نمی‌شه.</p></div> : <div className="shop-launch-note"><span />{catalogLoading && !catalog ? "در حال دریافت وضعیت خرید…" : catalog?.payment_enabled ? "پرداخت از طریق درگاه؛ تحویل پس از تأیید بانک." : catalogError ? "وضعیت خرید فعلاً در دسترس نیست." : "خرید هنوز فعال نیست؛ کیف اعتبار و پیگیری سفارش‌ها در دسترس است."}</div>}
       <div className="shop-tabs" role="tablist" aria-label="بخش‌های فروشگاه">

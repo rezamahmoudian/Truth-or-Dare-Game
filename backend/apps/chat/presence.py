@@ -28,17 +28,19 @@ def _key(conversation_id) -> str:
     return f"conv:{conversation_id}:online"
 
 
-def mark_online(conversation_id, user_id: int) -> None:
-    key = _key(conversation_id)
-    pipe = _client().pipeline()
-    pipe.zadd(key, {str(user_id): time.time()})
-    # The key itself expires too, so rooms nobody returns to do not accumulate.
+def _refresh(pipe, key, user_id, connection, now):
+    pipe.zadd(key, {f"{user_id}:{connection}": now})
     pipe.expire(key, TTL_SECONDS * 4)
+
+
+def mark_online(conversation_id, user_id: int, connection: str) -> None:
+    pipe = _client().pipeline(transaction=False)
+    _refresh(pipe, _key(conversation_id), user_id, connection, time.time())
     pipe.execute()
 
 
-def mark_offline(conversation_id, user_id: int) -> None:
-    _client().zrem(_key(conversation_id), str(user_id))
+def mark_offline(conversation_id, user_id: int, connection: str) -> None:
+    _client().zrem(_key(conversation_id), f"{user_id}:{connection}")
 
 
 def online_user_ids(conversation_id) -> list[int]:
@@ -47,13 +49,16 @@ def online_user_ids(conversation_id) -> list[int]:
     pipe.zremrangebyscore(key, "-inf", time.time() - TTL_SECONDS)
     pipe.zrange(key, 0, -1)
     _, members = pipe.execute()
-    return [int(member) for member in members]
+    return sorted({int(member.split(":", 1)[0]) for member in members})
 
 
-def mark_app_online(user_id: int, connection: str) -> None:
-    pipe = _client().pipeline()
-    pipe.zadd(APP_ONLINE_KEY, {f"{user_id}:{connection}": time.time()})
-    pipe.expire(APP_ONLINE_KEY, TTL_SECONDS * 4)
+def mark_app_online(user_id: int, connection: str, rooms=()) -> None:
+    # One Redis round trip per heartbeat, independent of subscription count.
+    pipe = _client().pipeline(transaction=False)
+    now = time.time()
+    _refresh(pipe, APP_ONLINE_KEY, user_id, connection, now)
+    for room in rooms:
+        _refresh(pipe, _key(room), user_id, connection, now)
     pipe.execute()
 
 

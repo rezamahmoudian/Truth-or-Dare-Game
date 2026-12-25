@@ -16,11 +16,25 @@ from rest_framework.test import APIClient
 from apps.core.errors import DomainError
 from apps.matchmaking.models import MatchMode, MatchTicket, TicketState
 from apps.users.models import User
+
 from . import services, wallets
 from .models import (
-    Entitlement, GrantSource, GrantStatus, LedgerKind, MatchCreditReservation,
-    Order, OrderStatus, PaymentAttempt, PaymentStatus, Product, ProductKind,
-    ProductOffer, ReservationStatus, VIPSubscription, Wallet, WalletLedger,
+    Entitlement,
+    GrantSource,
+    GrantStatus,
+    LedgerKind,
+    MatchCreditReservation,
+    Order,
+    OrderStatus,
+    PaymentAttempt,
+    PaymentStatus,
+    Product,
+    ProductKind,
+    ProductOffer,
+    ReservationStatus,
+    VIPSubscription,
+    Wallet,
+    WalletLedger,
 )
 
 
@@ -193,9 +207,11 @@ class BillingTests(Fixtures, TestCase):
 
     def test_delivery_failure_rolls_back_and_recovery_retries_once(self):
         order, _ = self.verified()
-        with patch("apps.billing.wallets.WalletLedger.objects.create", side_effect=RuntimeError("storage failure")):
-            with self.assertRaises(RuntimeError):
-                services.fulfill_order(order.pk)
+        with (
+            patch("apps.billing.wallets.WalletLedger.objects.create", side_effect=RuntimeError("storage failure")),
+            self.assertRaises(RuntimeError),
+        ):
+            services.fulfill_order(order.pk)
         self.assertFalse(Entitlement.objects.exists())
         order.refresh_from_db()
         self.assertEqual(order.status, OrderStatus.PAID)
@@ -325,9 +341,11 @@ class BillingTests(Fixtures, TestCase):
             ("UPDATE billing_order SET amount = amount + 1 WHERE id = %s", [order.pk]),
             ("UPDATE billing_paymentattempt SET result_code = 'tamper' WHERE order_id = %s", [order.pk]),
         ]:
-            with self.subTest(sql=sql), self.assertRaises(IntegrityError):
-                with transaction.atomic(), connection.cursor() as cursor:
-                    cursor.execute(sql, params)
+            with (
+                self.subTest(sql=sql), self.assertRaises(IntegrityError),
+                transaction.atomic(), connection.cursor() as cursor,
+            ):
+                cursor.execute(sql, params)
         self.assert_balances(10)
 
     def test_database_rejects_negative_and_uncovered_balances(self):

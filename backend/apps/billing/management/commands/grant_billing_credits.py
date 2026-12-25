@@ -1,8 +1,9 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.utils.dateparse import parse_datetime
+
+from apps.billing.wallets import grant_credits
 from apps.core.errors import DomainError
 from apps.users.models import User
-from apps.billing.wallets import grant_credits
 
 
 class Command(BaseCommand):
@@ -21,7 +22,7 @@ class Command(BaseCommand):
             user = User.objects.get(username=options["user"])
             actor = User.objects.get(username=options["actor"])
         except User.DoesNotExist:
-            raise CommandError("Recipient or actor not found.")
+            raise CommandError("Recipient or actor not found.") from None
         expiry = None
         if options["expires_at"]:
             try:
@@ -33,5 +34,5 @@ class Command(BaseCommand):
         try:
             grant = grant_credits(user=user, actor=actor, amount=options["amount"], reason=options["reason"], idempotency_key=options["key"], expires_at=expiry)
         except DomainError as exc:
-            raise CommandError(str(exc))
+            raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS(f"Grant {grant.pk}: {grant.amount} credits (replays do not add credit)."))

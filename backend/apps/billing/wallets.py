@@ -2,8 +2,8 @@
 
 Matcher and chat services invoke these operations under application locks.
 """
-from datetime import datetime
 import logging
+from datetime import datetime
 
 from django.db import transaction
 from django.db.models import Case, F, IntegerField, When
@@ -11,9 +11,17 @@ from django.utils import timezone
 
 from apps.core.errors import DomainError
 from apps.matchmaking.models import MatchTicket, TicketState
+
 from .models import (
-    Entitlement, GrantSource, GrantStatus, LedgerKind, MatchCreditReservation,
-    ReservationStatus, VIPSubscription, Wallet, WalletLedger,
+    Entitlement,
+    GrantSource,
+    GrantStatus,
+    LedgerKind,
+    MatchCreditReservation,
+    ReservationStatus,
+    VIPSubscription,
+    Wallet,
+    WalletLedger,
 )
 
 logger = logging.getLogger("ft.billing")
@@ -148,7 +156,7 @@ def owned_ticket(user, ticket_id):
     try:
         return MatchTicket.objects.select_related("mode").get(pk=ticket_id, user=user)
     except MatchTicket.DoesNotExist:
-        raise DomainError("not_found", "درخواست بازی پیدا نشد.", 404)
+        raise DomainError("not_found", "درخواست بازی پیدا نشد.", 404) from None
 
 
 @transaction.atomic

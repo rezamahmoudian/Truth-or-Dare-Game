@@ -1,15 +1,26 @@
-from django.contrib.auth.models import Permission
-from django.test import TestCase, TransactionTestCase, override_settings
-from django.db import connection, connections, IntegrityError, transaction
-from django.utils import timezone
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
+from django.contrib.auth.models import Permission
+from django.db import IntegrityError, connection, connections, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+
 from apps.core.errors import DomainError
+
 from . import wallets
-from .models import Entitlement, GrantStatus, LedgerKind, VIPSubscription, PaymentCheckout, PaymentAttempt, SupportOperation, WalletLedger
+from .models import (
+    Entitlement,
+    GrantStatus,
+    LedgerKind,
+    PaymentAttempt,
+    PaymentCheckout,
+    SupportOperation,
+    VIPSubscription,
+    WalletLedger,
+)
 from .support import execute
 from .tests import Fixtures
 
@@ -139,14 +150,18 @@ class FinancialSupportTests(Fixtures, TestCase):
         op = self.support("grant", self.user.username, "audit", amount=1)
         for sql in ["UPDATE billing_supportoperation SET reason = 'tamper' WHERE id = %s",
                     "DELETE FROM billing_supportoperation WHERE id = %s"]:
-            with self.assertRaises(IntegrityError), transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute(sql, [op.pk])
+            with (
+                self.assertRaises(IntegrityError), transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(sql, [op.pk])
 
     def test_failed_audit_rolls_back_financial_change(self):
-        with patch("apps.billing.support.SupportOperation.objects.create", side_effect=RuntimeError("db")):
-            with self.assertRaises(RuntimeError):
-                self.support("grant", self.user.username, "rollback", amount=3)
+        with (
+            patch("apps.billing.support.SupportOperation.objects.create", side_effect=RuntimeError("db")),
+            self.assertRaises(RuntimeError),
+        ):
+            self.support("grant", self.user.username, "rollback", amount=3)
         self.assertFalse(WalletLedger.objects.exists())
 
     def test_confirmation_identity_cannot_move_to_another_user(self):

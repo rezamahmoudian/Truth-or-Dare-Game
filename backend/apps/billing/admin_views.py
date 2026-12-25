@@ -17,8 +17,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.core.errors import DomainError
-from .models import (Entitlement, Order, PaymentCheckout, SupportOperation,
-                     VIPSubscription, Wallet, WalletLedger)
+
+from .models import (
+    Entitlement,
+    Order,
+    PaymentCheckout,
+    SupportOperation,
+    VIPSubscription,
+    Wallet,
+    WalletLedger,
+)
 from .support import ACTIONS, execute, require_permission
 
 logger = logging.getLogger("ft.billing")

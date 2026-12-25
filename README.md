@@ -3,7 +3,7 @@
 بازی اجتماعی چندنفره‌ی آنلاین: آشنایی با یک بازی رندوم شروع می‌شود، با دوستی و
 چت ادامه پیدا می‌کند، و هر وقت خواستند دوباره وسط چت بازی راه می‌اندازند.
 
-**وضعیت: فاز ۷ — PWA و آماده‌ی انتشار.** راهنمای استقرار: [`DEPLOY.md`](DEPLOY.md)
+نام برنامه در رابط و نسخهٔ قابل نصب «جرأت» است. برای اجرای محلی به سرویس هوش مصنوعی یا درگاه پرداخت نیازی نیست.
 
 ```
 غریبه → صف → روم → چت → «شروع بازی» → درخواست دوستی
@@ -37,15 +37,18 @@ Copy-Item .env.example .env
 سپس:
 
 ```bash
-docker compose up --build
+docker compose up --build -d
+# After the backend finishes migrations
+docker compose exec -T backend python manage.py seed_game
 ```
 
 - اپ: <http://localhost:5173>
 - API: <http://localhost:8000/api/health/>
 - ادمین: <http://localhost:8000/admin/>
 
-صفحه‌ی اول وضعیت پایگاه داده و ردیس را نشان می‌دهد؛ اگر هر سه سبز بودند، استک
-سالم بالا آمده است.
+برای شروع، ثبت‌نام و پروفایل را تکمیل کنید. برای بازی دونفره، همین مراحل را در پنجرهٔ ناشناس با حساب دوم تکرار کنید. هر دو نفر «شروع سریع» را بزنند. بعد از اتصال، میزبان از داخل چت بازی را شروع می‌کند.
+
+فرمان `seed_game` حالت‌های بازی، سؤال‌ها و فیلتر متنی اولیه را یکجا اضافه می‌کند. اجرای مجدد آن تغییرات مدیر را حفظ می‌کند. هنگام اجرای مستقیم روی میزبان، داخل `backend` ابتدا `python manage.py migrate` و بعد `python manage.py seed_game` را اجرا کنید. برای جست‌وجوی خودکار، یک نمونهٔ beat و حداقل یک worker باید به همان Redis و دیتابیس API وصل باشند.
 
 ساخت کاربر ادمین:
 
@@ -57,12 +60,15 @@ docker compose exec backend python manage.py createsuperuser
 
 | متد | مسیر | توضیح |
 |---|---|---|
+| POST | `/api/auth/register/` | ساخت حساب |
+| POST | `/api/auth/login/` | ورود با نام کاربری و رمز عبور |
 | POST | `/api/auth/guest/` | ورود/ثبت‌نام خودکار با `device_token` |
 | POST | `/api/auth/refresh/` | تمدید توکن |
 | POST | `/api/auth/upgrade/` | تبدیل مهمان به حساب دائمی |
 | GET·PATCH | `/api/users/me/` | پروفایل خودم |
 | GET | `/api/users/<username>/` | پروفایل عمومی (بدون تاریخ تولد) |
-| GET | `/api/health/` | وضعیت سرویس‌ها |
+| GET | `/api/health/` | سلامت PostgreSQL و Redis |
+| GET | `/api/health/worker/` | زمان و مدت آخرین اجرای موفق تطبیق، با پاسخ ۵۰۳ در صورت نبود اجرا یا گذشت بیش از ۱۵ ثانیه |
 | GET | `/api/conversations/` | لیست گفتگوها با شمارش خوانده‌نشده |
 | POST | `/api/conversations/rooms/` | ساخت روم و گرفتن کد |
 | POST | `/api/conversations/join/` | ورود با کد |
@@ -167,7 +173,7 @@ docker compose exec -T backend python manage.py seed_banned_words
 - **طرف کم‌عرضه در صف اولویت دارد** و حالت‌های جنسیتی سهمیه روزانه دارند؛ وگرنه
   صف پرتقاضا گرسنه می‌ماند و کاربر تازه فکر می‌کند اپ مرده است
 - بلاک‌شده‌ها و حریف‌های اخیر فیلتر می‌شوند
-- تیکت بعد از ۳ دقیقه منقضی می‌شود با **پیشنهاد مشخص**، نه چرخش بی‌پایان
+- جست‌وجوی انسانی به‌طور پیش‌فرض پس از ۳ دقیقه منقضی می‌شود. در صورت انتخاب AI و فعال بودن سرویس ممکن است این مهلت تا ۴ دقیقه افزایش پیدا کند.
 - **روم بدون بازی باز می‌شود** — اول با هم حرف می‌زنند، بعد صاحب روم هر وقت
   خواست بازی را شروع می‌کند
 
@@ -381,6 +387,35 @@ Web Push روی کروم و اندروید از سرورهای **FCM گوگل** 
   تاریخ شمسی، و گوشه‌ی نزدیک به گوینده تیزتر از بقیه.
 - `prefers-reduced-motion` رعایت می‌شود.
 
+## بررسی خودکار و ظرفیت
+
+با Python 3.12، Node 24 و PostgreSQL و Redis آزمایشی مجزا، دستورهای زیر را از ریشه اجرا کنید. برای `manage.py test` کاربر PostgreSQL باید اجازهٔ ساخت دیتابیس آزمایش را داشته باشد. مرورگر به Vite روی پورت ۵۱۷۳ نیاز دارد.
+
+```bash
+(cd backend && python -m pip install -r requirements-dev.txt && ruff check . && DB_CONN_MAX_AGE=0 python manage.py test --noinput)
+(cd frontend && npm ci && npm run lint && npm run build)
+# In a separate terminal
+(cd frontend && npm run dev -- --host 127.0.0.1 --strictPort)
+# With Vite running
+(cd frontend && npx playwright install chromium && npm run test:browser)
+# Alternatively, use an installed Chrome
+(cd frontend && BROWSER_CHANNEL=chrome npm run test:browser)
+```
+
+برای اندازه‌گیری بار، محیط جداگانه با دادهٔ ساختگی آماده کنید. فرمان دوم برای هر اتصال کاربر می‌سازد و داده‌ها را حفظ می‌کند. این نمونه ۱۰۰۰ اتصال در حال انتظار، ۷۲ اتصال داخل ۱۲ اتاق و یک فرستنده در هر اتاق دارد. نرخ مجموع حدود ۲۴ پیام در ثانیه است.
+
+```bash
+cd backend
+DB_POOL_SIZE=8 WS_DB_THREADS=1 uvicorn config.asgi:application --host 127.0.0.1 --port 8000 --workers 4
+# In another terminal with the same test database and Redis
+python scripts/loadtest_ws.py --idle 1000 --rooms 12 --room-size 6 --messages 60 --pace-ms 500
+```
+
+- بودجهٔ اتصال‌های API برابر تعداد پردازش‌ها ضرب‌در `DB_POOL_SIZE` است. برای Celery، مدیریت و مهاجرت هم ظرفیت آزاد بگذارید. در مثال بالا سقف API برابر ۳۲ است. با فعال‌سازی pool عمر اتصال Django به صفر تنظیم می‌شود. مقدار پیش‌فرض صفر برای اندازهٔ pool آن را غیرفعال می‌کند.
+- `WS_DB_THREADS` سقف اجرای هم‌زمان کارهای دیتابیس سوکت در هر پردازش است. `CHANNEL_CAPACITY` ظرفیت صف پیام هر کانال است. افزایش آن مصرف حافظه و زمان انتظار احتمالی را بیشتر می‌کند.
+- هر دور جست‌وجو حداکثر `MATCH_MAX_GROUPS_PER_TICK` گروه انسانی می‌سازد. جفت‌های باقیمانده در صف انسانی می‌مانند. زمان اجرای تطبیق و `deferred_groups` را در کنار طول صف بسنجید.
+- تست WebSocket احراز هویت، تأیید فرستنده، تعداد تحویل‌های یکتا و صدک ۹۵ را می‌سنجد. پنج ثانیه پس از ارسال منتظر می‌ماند. تأخیر صدک ۹۵ بیش از یک ثانیه، قطع اتصال یا تحویل ناقص باعث شکست تست می‌شود. آزمایش کوتاه روی یک میزبان ظرفیت پایدار کاربران فعال را تعیین نمی‌کند.
+
 ## دستورات مفید
 
 ```bash
@@ -391,7 +426,7 @@ docker compose logs -f backend
 docker compose down -v          # پاک کردن کامل دیتابیس
 ```
 
-اندازه‌گیری (هر دو کاربر و دیتای واقعی می‌سازند — روی پروداکشن اجرا نکنید):
+اسکریپت اول داده‌های آزمایش را در پایان تراکنش برمی‌گرداند. هر دو را روی محیط آزمایشی اجرا کنید.
 
 ```bash
 docker compose exec backend python scripts/profile_queries.py

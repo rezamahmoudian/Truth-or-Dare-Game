@@ -81,7 +81,7 @@ async def wait_http(fetch, check, timeout=8.0):
     return None
 
 
-async def recv_until(ws, wanted, timeout=6.0, collect=False):
+async def recv_until(ws, wanted, timeout=6.0, collect=False, predicate=None):
     """Read frames until one of `wanted` types arrives (or all, if collecting)."""
     seen = []
     deadline = asyncio.get_event_loop().time() + timeout
@@ -94,7 +94,7 @@ async def recv_until(ws, wanted, timeout=6.0, collect=False):
         except TimeoutError:
             return seen if collect else None
         seen.append(frame)
-        if frame["type"] in wanted and not collect:
+        if frame["type"] in wanted and not collect and (predicate is None or predicate(frame)):
             return frame
 
 
@@ -124,7 +124,12 @@ async def main():
         for ws in (ws_a, ws_b):
             await ws.send(json.dumps({"type": "conv.subscribe", "data": {"conversation_id": conv_id}}))
 
-        presence = await recv_until(ws_a, {"presence"})
+        # The first subscription may legitimately publish before the second
+        # participant subscribes. Wait for both IDs within the original timeout.
+        presence = await recv_until(
+            ws_a, {"presence"},
+            predicate=lambda event: {a_id, b_id} <= set(event["data"]["online_user_ids"]),
+        )
         online = set(presence["data"]["online_user_ids"]) if presence else set()
         check("presence lists both users", {a_id, b_id} <= online, str(sorted(online)))
 
@@ -187,14 +192,19 @@ async def main():
         _, list_b = http("GET", "/conversations/", b_token)
         check("reader's unread is zero", list_b[0]["unread_count"] == 0, str(list_b[0]["unread_count"]))
 
+        # A join notice may already be unread. Wait for this message's
+        # increment before checking the reconnect cursor on another worker.
+        _, before = http("GET", "/conversations/", a_token)
+        unread = before[0]["unread_count"]
+        reply_id = "c-" + secrets.token_hex(6)
         await ws_b.send(json.dumps({
             "type": "chat.send",
-            "data": {"conversation_id": conv_id, "client_id": "c-" + secrets.token_hex(6),
+            "data": {"conversation_id": conv_id, "client_id": reply_id,
                      "body": "سلام آیدا"},
         }))
         list_a = await wait_http(
             lambda: http("GET", "/conversations/", a_token)[1],
-            lambda rows: rows and rows[0]["unread_count"] >= 1,
+            lambda rows: rows and rows[0]["unread_count"] == unread + 1,
         )
         check("other side's unread incremented", bool(list_a),
               str(list_a[0]["unread_count"]) if list_a else "never incremented")
@@ -202,7 +212,7 @@ async def main():
         # --- reconnect gap fill --------------------------------------------
         _, gap = http("GET", f"/conversations/{conv_id}/messages/?after={message_id}", a_token)
         check("gap fill returns only newer messages",
-              all(m["id"] > message_id for m in gap) and len(gap) >= 1, f"{len(gap)} messages")
+              all(m["id"] > message_id for m in gap) and [m["client_id"] for m in gap] == [reply_id], f"{len(gap)} messages")
 
         # --- validation ------------------------------------------------------
         await ws_a.send(json.dumps({
@@ -269,7 +279,8 @@ async def main():
     f2_token, f2_id = new_user("دوست ب", "M", "1995-01-01")
     http("POST", f"/friends/{f2_id}/", f1_token)
     _, accepted = http("POST", f"/friends/{f1_id}/accept/", f2_token)
-    direct = accepted["conversation_id"]
+    _, opened = http("POST", f"/friends/{f1_id}/conversation/", f2_token)
+    direct = opened["conversation_id"]
     http("POST", f"/conversations/{direct}/messages/", f2_token, {"body": "پیام قدیمی"})
 
     http("DELETE", f"/conversations/{direct}/delete/", f1_token)

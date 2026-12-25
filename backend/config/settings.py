@@ -103,6 +103,21 @@ DATABASES = {
 }
 DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
 
+# Pools are per process. Enable on the ASGI service after budgeting for the
+# number of workers and reserving connections for Celery and maintenance.
+DB_POOL_SIZE = env.int("DB_POOL_SIZE", default=0)
+if DB_POOL_SIZE > 0:
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
+    DATABASES["default"].setdefault("OPTIONS", {})["pool"] = {
+        "min_size": 0,
+        "max_size": DB_POOL_SIZE,
+        "max_waiting": DB_POOL_SIZE * 4,
+        "timeout": env.float("DB_POOL_TIMEOUT", default=3.0),
+    }
+
+WS_DB_THREADS = env.int("WS_DB_THREADS", default=1)
+MATCH_MAX_GROUPS_PER_TICK = max(1, env.int("MATCH_MAX_GROUPS_PER_TICK", default=50))
+
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
 
 CACHES = {
@@ -117,7 +132,12 @@ CACHES = {
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [env("CHANNEL_REDIS_URL", default=REDIS_URL)]},
+        "CONFIG": {
+            "hosts": [env("CHANNEL_REDIS_URL", default=REDIS_URL)],
+            # channels_redis multiplexes all local WebSockets onto one process
+            # queue. Bound its burst capacity explicitly instead of losing fan-out.
+            "capacity": env.int("CHANNEL_CAPACITY", default=1024),
+        },
     }
 }
 

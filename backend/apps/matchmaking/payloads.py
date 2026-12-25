@@ -43,9 +43,11 @@ def mode_payload(
     }
 
 
-def ticket_payload(ticket: MatchTicket, *, waited: int = 0, queue_size: int = 0) -> dict:
-    from apps.ai_players.models import AISettings
-    fallback_at = ticket.ai_fallback_at if not ticket.uses_credit and AISettings.load().fallback_enabled else None
+def ticket_payload(ticket: MatchTicket, *, waited: int = 0, queue_size: int = 0, fallback=None) -> dict:
+    from apps.ai_players.services import fallback_enabled
+    fallback_at = None
+    if not ticket.uses_credit and ticket.ai_fallback_at and (fallback_enabled() if fallback is None else fallback):
+        fallback_at = ticket.ai_fallback_at
     return {
         "id": ticket.pk,
         "mode": ticket.mode.key,

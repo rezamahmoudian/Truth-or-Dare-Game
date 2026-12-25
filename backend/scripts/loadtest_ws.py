@@ -67,9 +67,17 @@ def new_user(name: str) -> tuple[str, "User"]:
 
 
 async def connect(token: str):
-    return await websockets.connect(
-        WS, subprotocols=["ft.jwt", token], origin=ORIGIN, open_timeout=20
+    ws = await websockets.connect(
+        WS, subprotocols=["ft.jwt", token], origin=ORIGIN, open_timeout=20,
     )
+    try:
+        frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+        if frame.get("type") != "ready":
+            raise RuntimeError("socket did not authenticate")
+        return ws
+    except BaseException:
+        await ws.close()
+        raise
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -84,21 +92,20 @@ async def open_idle_sockets(tokens: list[str]) -> tuple[list, float, int]:
     """Open a socket per token that just sits there, as most people's do."""
     count = len(tokens)
     started = time.perf_counter()
+    limit = asyncio.Semaphore(64)
+
+    async def ramp(token):
+        async with limit:
+            return await connect(token)
+
     results = await asyncio.gather(
-        *(connect(token) for token in tokens), return_exceptions=True
+        *(ramp(token) for token in tokens), return_exceptions=True
     )
     elapsed = time.perf_counter() - started
 
     sockets = [r for r in results if not isinstance(r, Exception)]
     failures = count - len(sockets)
 
-    # Drain each socket's `ready` frame so the buffers do not fill.
-    async def drain(ws):
-        with contextlib.suppress(Exception):
-            while True:
-                await asyncio.wait_for(ws.recv(), timeout=0.2)
-
-    await asyncio.gather(*(drain(ws) for ws in sockets), return_exceptions=True)
     return sockets, elapsed, failures
 
 
@@ -121,7 +128,7 @@ def build_rooms(rooms: int, room_size: int) -> list[tuple[str, list[str]]]:
 
 
 async def measure_fanout(
-    built: list[tuple[str, list[str]]], messages: int, room_size: int
+    built: list[tuple[str, list[str]]], messages: int, room_size: int, pace_ms: int
 ) -> dict:
     """Latency from `chat.send` to the message arriving on the other sockets."""
     sent_at: dict[str, float] = {}
@@ -133,7 +140,6 @@ async def measure_fanout(
     for conversation_id, tokens in built:
         sockets = [await connect(token) for token in tokens]
         for ws in sockets:
-            await ws.recv()  # ready
             await ws.send(
                 json.dumps(
                     {
@@ -146,9 +152,11 @@ async def measure_fanout(
     await asyncio.sleep(1.0)
 
     delivered = 0
+    acknowledged = set()
 
-    async def listen(ws):
+    async def listen(ws, recipient):
         nonlocal delivered
+        seen = set()
         with contextlib.suppress(Exception):
             while True:
                 raw = await ws.recv()
@@ -156,14 +164,17 @@ async def measure_fanout(
                 if frame["type"] != "chat.message":
                     continue
                 client_id = frame["data"].get("client_id")
-                if client_id in sent_at:
+                if not recipient and client_id in sent_at:
+                    acknowledged.add(client_id)
+                if recipient and client_id in sent_at and client_id not in seen:
+                    seen.add(client_id)
                     latencies.append((time.perf_counter() - sent_at[client_id]) * 1000)
                     delivered += 1
 
     listeners = [
-        asyncio.create_task(listen(ws))
+        asyncio.create_task(listen(ws, index))
         for _, sockets in connected
-        for ws in sockets[1:]
+        for index, ws in enumerate(sockets)
     ]
 
     async def send_all(index: int, conversation_id: str, ws) -> None:
@@ -184,7 +195,7 @@ async def measure_fanout(
             )
             # Paced rather than blasted: this measures delivery, not how fast
             # the per-connection rate limiter refuses a flood.
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(pace_ms / 1000)
 
     await asyncio.gather(
         *(
@@ -197,14 +208,13 @@ async def measure_fanout(
 
     for task in listeners:
         task.cancel()
-    for _, sockets in connected:
-        for ws in sockets:
-            with contextlib.suppress(Exception):
-                await ws.close()
+    await asyncio.gather(*listeners, return_exceptions=True)
+    await asyncio.gather(*(ws.close() for _, sockets in connected for ws in sockets))
 
     return {
         "expected": len(connected) * messages * (room_size - 1),
         "delivered": delivered,
+        "acks": len(acknowledged),
         "p50": percentile(latencies, 50),
         "p95": percentile(latencies, 95),
         "max": max(latencies) if latencies else 0.0,
@@ -216,6 +226,7 @@ async def main(
     built: list[tuple[str, list[str]]],
     room_size: int,
     messages: int,
+    pace_ms: int,
 ) -> int:
     idle = len(idle_tokens)
     rooms = len(built)
@@ -232,23 +243,49 @@ async def main(
     active = rooms * room_size
     print(
         f"\n{rooms} rooms talking at once ({active} active sockets),"
-        f" {messages} messages each,"
+        f" {messages} messages each at {pace_ms} ms intervals,"
         f"\nwhile {len(sockets)} idle sockets stay open"
         f" — {len(sockets) + active} connections in total…"
     )
-    stats = await measure_fanout(built, messages, room_size)
+    async def heartbeat(ws, offset):
+        # Stagger the app-level heartbeats over one client ping interval.
+        await asyncio.sleep(offset)
+        while True:
+            await ws.send(json.dumps({"type": "ping", "data": {}}))
+            reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if reply.get("type") != "pong":
+                raise RuntimeError("unexpected idle socket event")
+            await asyncio.sleep(20)
 
+    heartbeats = [
+        asyncio.create_task(heartbeat(ws, 20 * i / len(sockets)))
+        for i, ws in enumerate(sockets)
+    ]
+    try:
+        stats = await measure_fanout(built, messages, room_size, pace_ms)
+    finally:
+        for task in heartbeats:
+            task.cancel()
+        replies = await asyncio.gather(*heartbeats, return_exceptions=True)
+    heartbeat_errors = sum(isinstance(reply, Exception) for reply in replies)
+
+    print(f"  acknowledged {stats['acks']}/{rooms * messages} sends")
     print(f"  delivered {stats['delivered']}/{stats['expected']} messages")
     print(f"  p50 {stats['p50']:6.0f} ms")
     print(f"  p95 {stats['p95']:6.0f} ms")
     print(f"  max {stats['max']:6.0f} ms")
 
-    for ws in sockets:
-        with contextlib.suppress(Exception):
-            await ws.close()
+    disconnected = sum(ws.close_code is not None for ws in sockets)
+    await asyncio.gather(*(ws.close() for ws in sockets))
 
     print()
     problems = []
+    if stats["acks"] != rooms * messages:
+        problems.append(f"{rooms * messages - stats['acks']} sends were not acknowledged")
+    if heartbeat_errors:
+        problems.append(f"{heartbeat_errors} idle heartbeats failed")
+    if disconnected:
+        problems.append(f"{disconnected} idle sockets disconnected")
     if failures:
         problems.append(f"{failures} sockets could not connect")
     if stats["delivered"] < stats["expected"]:
@@ -274,7 +311,10 @@ if __name__ == "__main__":
     parser.add_argument("--rooms", type=int, default=8)
     parser.add_argument("--room-size", type=int, default=8)
     parser.add_argument("--messages", type=int, default=25)
+    parser.add_argument("--pace-ms", type=int, default=120, help="Delay between sends per room")
     args = parser.parse_args()
+    if args.idle < 0 or args.rooms < 1 or not (2 <= args.room_size <= 8) or min(args.messages, args.pace_ms) < 1:
+        parser.error("Use positive counts, 2–8 players per room and nonnegative idle sockets.")
 
     # Everything that touches the database happens here, before the event loop
     # exists. Django refuses ORM calls from async context, and rightly so.
@@ -283,5 +323,5 @@ if __name__ == "__main__":
     prepared = build_rooms(args.rooms, args.room_size)
 
     raise SystemExit(
-        asyncio.run(main(idle_tokens, prepared, args.room_size, args.messages))
+        asyncio.run(main(idle_tokens, prepared, args.room_size, args.messages, args.pace_ms))
     )

@@ -1,0 +1,73 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ft
+          POSTGRES_USER: ft
+          POSTGRES_PASSWORD: ft
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ft" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgres://ft:ft@127.0.0.1:5432/ft
+      REDIS_URL: redis://127.0.0.1:6379/14
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DB_CONN_MAX_AGE: '0'
+      LOG_LEVEL: WARNING
+      DEBUG: 'True'
+      AI_PLAYERS_ENABLED: 'False'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python manage.py check
+      - run: python manage.py makemigrations --check --dry-run
+      - run: python manage.py migrate --noinput && python manage.py seed_game
+      - run: python manage.py test --noinput
+      - run: python scripts/profile_queries.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint && npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          node node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5173/ >/dev/null
+          npm run test:browser

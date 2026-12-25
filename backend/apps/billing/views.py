@@ -1,21 +1,22 @@
 from django.conf import settings
-from rest_framework import generics
+from django.http import HttpResponseRedirect
+from rest_framework import generics, serializers
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.http import HttpResponseRedirect
-from rest_framework import serializers
-from rest_framework.permissions import AllowAny
 
-from .permissions import MonetizationEnabled
-from . import services
-from .models import Entitlement, Order, WalletLedger
-from .serializers import CreateOrderSerializer, EntitlementSerializer, LedgerSerializer, OrderSerializer
-from .wallets import wallet_snapshot
-from . import payments
+from . import payments, services
 from .gateways import payments_enabled, public_origin
-from .models import PaymentCheckout
+from .models import Entitlement, Order, PaymentCheckout, WalletLedger
+from .permissions import MonetizationEnabled
+from .serializers import (
+    CreateOrderSerializer,
+    EntitlementSerializer,
+    LedgerSerializer,
+    OrderSerializer,
+)
+from .wallets import wallet_snapshot
 
 
 class BillingPagination(PageNumberPagination):
@@ -31,9 +32,10 @@ class CatalogView(APIView):
         offers = services.available_offers().filter(channel="web")
         from .vip import active_period, benefits, price_for
         period = active_period(request.user.pk)
-        from .models import Product, DigitalItem
-        from .items import snapshot
         from django.db.models import Count, Q
+
+        from .items import snapshot
+        from .models import DigitalItem, Product
         item_rows = DigitalItem.objects.select_related("product").annotate(approved_prompt_count=Count("prompts", filter=Q(prompts__is_active=True, prompts__review_status="APPROVED"))).order_by("product__sort_order", "pk")
         item_data = {item.product_id: snapshot(item) for item in item_rows}
         vip_product = Product.objects.filter(key="vip-30", kind="VIP").first()

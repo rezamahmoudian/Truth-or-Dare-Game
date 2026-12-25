@@ -690,14 +690,26 @@ def on_participant_left(conversation_id, user_id: int) -> None:
     if session is None or user_id not in session.turn_order:
         return
 
-    session.turn_order = [pid for pid in session.turn_order if pid != user_id]
+    turn = current_turn(session)
+    remaining = [pid for pid in session.turn_order if pid != user_id]
+    if turn and turn.is_open and remaining:
+        # The absolute index is also the turn's unique history key. Rotate the
+        # shorter circle so the current player (or their successor on leave)
+        # retains the right position without renumbering any turn.
+        if turn.player_id == user_id:
+            position = session.turn_order.index(user_id)
+            offset = position - (session.turn_index + 1)
+        else:
+            offset = remaining.index(turn.player_id) - session.turn_index
+        offset %= len(remaining)
+        remaining = remaining[offset:] + remaining[:offset]
+    session.turn_order = remaining
     session.save(update_fields=["turn_order"])
 
     if len(session.turn_order) < MIN_PLAYERS:
         end_game(session, "not_enough_players")
         return
 
-    turn = current_turn(session)
     if turn is None or not turn.is_open:
         _publish_later(session)
         return

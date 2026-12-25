@@ -11,5 +11,13 @@ def lock_players(user_ids):
     if not connection.in_atomic_block:
         raise RuntimeError("Player locks require an atomic transaction")
     with connection.cursor() as cursor:
-        for user_id in sorted(set(user_ids)):
-            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"ft:player:{user_id}"])
+        # Materialize all keys in numeric player order. One round trip also
+        # covers a batch of simultaneous queue expirations.
+        keys = [f"ft:player:{user_id}" for user_id in sorted(set(user_ids))]
+        if keys:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(player_key, 0)) "
+                "FROM unnest(%s::text[]) WITH ORDINALITY AS players(player_key, position) "
+                "ORDER BY position",
+                [keys],
+            )

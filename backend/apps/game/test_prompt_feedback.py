@@ -6,7 +6,13 @@ from django.test import TestCase
 from apps.chat.models import Conversation, ConversationType, Message, MessageType, Participant
 from apps.chat.payloads import message_payload
 from apps.game import services
-from apps.game.models import Prompt, PromptFeedback, PromptFeedbackValue, PromptReviewStatus, PromptType
+from apps.game.models import (
+    Prompt,
+    PromptFeedback,
+    PromptFeedbackValue,
+    PromptReviewStatus,
+    PromptType,
+)
 
 
 class PromptFeedbackTests(TestCase):

@@ -1,10 +1,10 @@
 // Visual fixtures only. Does not create accounts, enqueue or message live users.
-const {chromium}=require('playwright');
+const { launch } = require('./browser.cjs');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const os=require('node:os');
 (async()=>{
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await launch();
  try {
   const colorScheme=process.env.DESIGN_THEME||'light';
   const page=await browser.newPage({viewport:{width:390,height:844},colorScheme});
@@ -92,14 +92,16 @@ const os=require('node:os');
    }
    await page.setViewportSize({width:390,height:844});
    if(name==='profile'){
+    await page.getByRole('button',{name:'ویرایش پروفایل',exact:true}).click();
     await page.getByLabel('فایل عکس پروفایل').setInputFiles(path.join(__dirname,'../frontend/public/images/modes/boy.jpg'));
+    await page.getByRole('button',{name:'تأیید برش',exact:true}).click();
     await page.getByRole('button',{name:'ذخیره عکس',exact:true}).click();
     await page.getByRole('status').filter({hasText:'عکس پروفایل به‌روز شد.'}).waitFor();
-    assert.equal(await page.locator('.profile-card img').getAttribute('src'),'/images/modes/boy.jpg');
-    await page.locator('.profile-card img').evaluate(img=>img.decode());
+    assert.equal(await page.locator('.my-profile-hero img').getAttribute('src'),'/images/modes/boy.jpg');
+    await page.locator('.my-profile-hero img').evaluate(img=>img.decode());
     await page.screenshot({path:path.join(os.tmpdir(),'ft-profile-photo.png')});
     await page.getByRole('button',{name:'حذف عکس',exact:true}).click();
-    await page.waitForFunction(()=>!document.querySelector('.profile-card img'));
+    await page.waitForFunction(()=>!document.querySelector('.my-profile-hero img'));
     console.log('PASS profile photo preview, save, shared avatar and removal');
     await page.getByLabel('نام نمایشی',{exact:true}).fill('رضای بازیگوش');
     await page.getByPlaceholder('مثلاً شیراز').fill('شیراز');
@@ -107,7 +109,7 @@ const os=require('node:os');
     await page.getByLabel('علایق',{exact:true}).fill('موسیقی، سفر، موسیقی');
     await page.getByRole('button',{name:'ذخیرهٔ اطلاعات',exact:true}).click();
     await page.getByRole('status').filter({hasText:'اطلاعات پروفایل ذخیره شد.'}).waitFor();
-    assert.equal(await page.locator('.profile-card').getByText('رضای بازیگوش',{exact:true}).count(),1);
+    assert.equal(await page.locator('.my-profile-hero').getByText('رضای بازیگوش',{exact:true}).count(),1);
     console.log('PASS public profile editor saves name, bio, city and interests');
    }
    if(name==='chat'){

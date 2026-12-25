@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 
 import certifi
 from django.conf import settings
+
 from .provider import configuration, configured
 
 

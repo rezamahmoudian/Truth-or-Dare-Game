@@ -1,7 +1,6 @@
 from django.urls import path
-from . import views
-from . import item_views
-from . import reward_views
+
+from . import item_views, reward_views, views
 
 urlpatterns = [
     path("rewards/", reward_views.RewardStatusView.as_view()),

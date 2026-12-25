@@ -339,13 +339,13 @@ async def main():
         code, _body = http("POST", "/match/", limited.token, {"mode": "girls"})
         codes.append(code)
         http("DELETE", "/match/", limited.token)
-    check("the daily cap on the scarce queue is enforced",
-          codes[:3] == [201, 201, 201] and codes[3] == 429, str(codes))
+    check("cancelled searches do not consume the engagement quota",
+          codes == [201] * 4, str(codes))
 
     _, modes = http("GET", "/match-modes/", limited.token)
     girls = next(m for m in modes if m["key"] == "girls")
     check("the mode list reports what is left of the cap",
-          girls["remaining_today"] == 0, str(girls["remaining_today"]))
+          girls["remaining_today"] == 3, str(girls["remaining_today"]))
 
     # ----------------------------------------------------------------- expiry
     lonely = Client("تنها", "F")

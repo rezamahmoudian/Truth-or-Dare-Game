@@ -24,7 +24,7 @@ export function AIIntroSheet({ onClose, onStart }: { onClose: () => void; onStar
     <button type="button" aria-label="بستن" className="flex-1" disabled={busy} onClick={onClose} />
     <section className="animate-sheet-in mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-t-sheet border-t border-line bg-surface p-5" style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}>
       <div><h2 className="text-lg font-extrabold">آمادهٔ یه بازی تازه‌ای؟</h2>
-        <p className="mt-1 text-sm leading-7 text-muted">با یکی از هم‌بازی‌های آماده مچ می‌شی. هم‌بازی‌ات فقط حقیقت انتخاب می‌کند؛ انتخاب خودت آزاده.
+        <p className="mt-1 text-sm leading-7 text-muted">با یکی از شخصیت‌های هوش مصنوعی بازی می‌کنی. هم‌بازی‌ات فقط حقیقت انتخاب می‌کند؛ انتخاب خودت آزاده.
           {data?.settings && <> مدت جلسه تصادفی بین {faNum(data.settings.session_min_minutes)} تا {faNum(data.settings.session_max_minutes)} دقیقه است و بعد خودکار بسته می‌شود.</>}
         </p></div>
       {data?.personas.map((person) => <article key={person.id} className="surface-raised flex gap-3 rounded-card p-3">
@@ -39,7 +39,7 @@ export function AIIntroSheet({ onClose, onStart }: { onClose: () => void; onStar
       <Button disabled={busy || !data?.available || !data.personas.length} onClick={() => {
         setBusy(true); setError("");
         void onStart().catch((err) => setError(err instanceof ApiError ? err.firstMessage || "شروع نشد." : "ارتباط قطع شد؛ دوباره تلاش کن.")).finally(() => setBusy(false));
-      }}>{busy ? "در حال اتصال…" : "شروع بازی"}</Button>
+      }}>{busy ? "در حال اتصال…" : "شروع بازی با هوش مصنوعی"}</Button>
       <button type="button" disabled={busy} onClick={onClose} className="min-h-11 text-sm text-faint">بازگشت</button>
     </section>
   </div>;

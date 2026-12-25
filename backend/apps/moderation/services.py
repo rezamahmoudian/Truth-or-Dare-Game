@@ -2,7 +2,7 @@
 
 import logging
 
-from django.db import IntegrityError, transaction
+from django.db import transaction
 
 from apps.chat.models import ConversationType, Message
 from apps.core.errors import DomainError
@@ -90,13 +90,12 @@ def block(user: User, other_id: int) -> Block:
     """
     other = _resolve(user, other_id)
 
-    try:
-        row = Block.objects.create(blocker=user, blocked=other)
-    except IntegrityError:
-        existing = Block.objects.filter(blocker=user, blocked=other).first()
-        if existing is None:
-            raise
-        return existing
+    from apps.core.locking import lock_players
+
+    lock_players([user.pk, other.pk])
+    row, created = Block.objects.get_or_create(blocker=user, blocked=other)
+    if not created:
+        return row
 
     Friendship.objects.filter(from_user=user, to_user=other).delete()
     Friendship.objects.filter(from_user=other, to_user=user).delete()
@@ -142,6 +141,7 @@ def assert_not_blocked(sender: User, conversation) -> None:
 # ---------------------------------------------------------------------------
 
 
+@transaction.atomic
 def delete_message(user: User, message_id: int) -> Message:
     """Soft-delete a message. Authors may remove their own; staff, any.
 
@@ -157,6 +157,11 @@ def delete_message(user: User, message_id: int) -> Message:
     if message.sender_id != user.pk and not user.is_staff:
         raise DomainError("not_your_message", "فقط فرستنده می‌تواند پیام را حذف کند.", 403)
 
+    # Serialize preview changes with new messages, including concurrent deletes.
+    from apps.chat.models import Conversation
+
+    conversation = Conversation.objects.select_for_update().get(pk=message.conversation_id)
+    message.refresh_from_db(fields=["is_deleted"])
     if message.is_deleted:
         return message
 
@@ -165,11 +170,14 @@ def delete_message(user: User, message_id: int) -> Message:
 
     from apps.chat import broadcast
     from apps.chat import services as chat_services
-    from apps.chat.payloads import message_payload
+    from apps.chat.payloads import conversation_payload, message_payload
 
-    broadcast.to_users(
-        chat_services.participant_user_ids(message.conversation_id),
-        "chat.message",
-        message_payload(message),
-    )
+    recipients = chat_services.participant_user_ids(conversation.pk)
+    payload = message_payload(message)
+    transaction.on_commit(lambda: broadcast.to_users(recipients, "chat.message", payload))
+    if not conversation.messages.filter(pk__gt=message.pk).exists():
+        conversation.last_message_preview = "پیام حذف شد"
+        conversation.save(update_fields=["last_message_preview"])
+        update = {**conversation_payload(conversation), "preview_only": True}
+        transaction.on_commit(lambda: broadcast.to_users(recipients, "conv.updated", update))
     return message

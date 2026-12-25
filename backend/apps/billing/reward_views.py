@@ -1,9 +1,11 @@
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .permissions import MonetizationEnabled
+
 from apps.core.errors import DomainError
+
 from . import rewards
+from .permissions import MonetizationEnabled
 
 
 class RewardStatusView(APIView):

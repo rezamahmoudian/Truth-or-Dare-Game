@@ -1,12 +1,12 @@
-from django.test import Client, TestCase, override_settings
-from django.urls import reverse
+from uuid import uuid4
+
 from django.contrib.auth.models import Permission
 from django.core import signing
-from uuid import uuid4
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
 
 from .admin_views import CONFIRM_SALT
 from .models import SupportOperation, Wallet
-
 from .tests import Fixtures
 
 

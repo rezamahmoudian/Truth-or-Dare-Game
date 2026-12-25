@@ -8,7 +8,6 @@ from django.utils import timezone
 from apps.chat.models import Conversation, Message, MessageType, Participant
 from apps.matchmaking.models import MatchTicket, TicketState
 
-
 GRACE_SECONDS = 60
 CHAT_TYPES = (MessageType.TEXT, MessageType.GAME_ANSWER, MessageType.ATTACHMENT)
 
@@ -57,26 +56,38 @@ def record_message(message):
     """
     if not message.sender_id or message.type not in CHAT_TYPES:
         return
-    from apps.billing.wallets import locked_wallet, consume_credit, release_credit
-    for user_id in sorted(set(pending(message.conversation_id).filter(uses_credit=True).values_list("user_id", flat=True))):
-        locked_wallet(user_id)
-    close_pending(message.conversation_id, expired_only=True)
-    tickets = list(pending(message.conversation_id).filter(
-        matched_at__lte=message.created_at - timedelta(seconds=GRACE_SECONDS),
-    ))
+    from apps.billing.wallets import consume_credit, locked_wallet, release_credit
+    rows = list(pending(message.conversation_id))
+    if not rows:
+        return
+    now = timezone.now()
+    expired = {t.pk for t in rows if t.funding_expires_at and t.funding_expires_at <= now}
+    cutoff = message.created_at - timedelta(seconds=GRACE_SECONDS)
+    tickets = [t for t in rows if t.pk not in expired and t.matched_at <= cutoff]
+    if expired or tickets:
+        for user_id in sorted({t.user_id for t in rows if t.uses_credit}):
+            locked_wallet(user_id)
+    if expired:
+        close_pending(message.conversation_id, expired_only=True)
     if not tickets:
         return
-    active_ids = set(Participant.objects.filter(
-        conversation_id=message.conversation_id, left_at__isnull=True,
-    ).values_list("user_id", flat=True))
+    from django.db.models import Max
+
     from apps.billing.models import ReservationStatus
-    has_ai = Participant.objects.filter(conversation_id=message.conversation_id, user__is_ai=True).exists()
+
+    members = dict(Participant.objects.filter(
+        conversation_id=message.conversation_id, left_at__isnull=True,
+    ).values_list("user_id", "user__is_ai"))
+    has_ai = any(members.values())
+    latest = Message.objects.filter(
+        conversation_id=message.conversation_id,
+        created_at__gte=min(t.matched_at for t in tickets) + timedelta(seconds=GRACE_SECONDS),
+        sender_id__in=members, type__in=CHAT_TYPES, is_deleted=False,
+    ).order_by().values("sender_id").annotate(last=Max("created_at"))
+    times = {row["sender_id"]: row["last"] for row in latest}
     for ticket in tickets:
         cutoff = ticket.matched_at + timedelta(seconds=GRACE_SECONDS)
-        speakers = set(Message.objects.filter(
-            conversation_id=message.conversation_id, created_at__gte=cutoff,
-            sender_id__in=active_ids, type__in=CHAT_TYPES, is_deleted=False,
-        ).order_by().values_list("sender_id", flat=True).distinct())
+        speakers = {uid for uid, last in times.items() if last >= cutoff}
         if ticket.user_id in speakers and len(speakers) >= 2:
             if ticket.uses_credit and has_ai:
                 release_credit(user=ticket.user, ticket_id=ticket.pk, reason="عدم تطابق مچ انسانی")

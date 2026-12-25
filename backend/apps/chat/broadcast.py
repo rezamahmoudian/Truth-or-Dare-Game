@@ -13,6 +13,9 @@ Sending durable events to the conversation group instead would mean a message
 arriving while the user is on another screen never reaches their unread badge.
 """
 
+import asyncio
+from itertools import batched
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
@@ -25,19 +28,31 @@ def conversation_group(conversation_id) -> str:
     return f"conv.{conversation_id}"
 
 
-def _send(group: str, event_type: str, payload: dict) -> None:
+async def _dispatch(layer, deliveries):
+    # Bound outstanding Redis operations even for a mass queue transition.
+    for batch in batched(deliveries, 32):
+        await asyncio.gather(*(layer.group_send(group, frame) for group, frame in batch))
+
+
+def _deliver(deliveries):
     layer = get_channel_layer()
-    if layer is None:  # pragma: no cover - only when channels is misconfigured
-        return
-    async_to_sync(layer.group_send)(
-        group, {"type": "fanout", "event": event_type, "data": payload}
-    )
+    if layer is not None:
+        async_to_sync(_dispatch)(layer, deliveries)
 
 
-def to_users(user_ids, event_type: str, payload: dict) -> None:
-    for user_id in user_ids:
-        _send(user_group(user_id), event_type, payload)
+def to_many(updates):
+    """Send distinct per-user payloads in one sync/async crossing."""
+    if updates:
+        _deliver((user_group(uid), {"type": "fanout", "event": event, "data": data})
+                 for uid, event, data in updates)
+
+
+def to_users(user_ids, event_type: str, payload: dict, *, follow_up=None) -> None:
+    frame = {"type": "fanout", "event": event_type, "data": payload}
+    if follow_up:
+        frame["follow_up"] = follow_up
+    _deliver((user_group(uid), frame) for uid in set(user_ids))
 
 
 def to_conversation(conversation_id, event_type: str, payload: dict) -> None:
-    _send(conversation_group(conversation_id), event_type, payload)
+    _deliver([(conversation_group(conversation_id), {"type": "fanout", "event": event_type, "data": payload})])

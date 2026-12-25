@@ -2,7 +2,7 @@ from django.urls import path, re_path
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.users import invitation_views, views
-from apps.users.photos import ProfilePhotoView, ProfilePhotoFileView
+from apps.users.photos import ProfilePhotoFileView, ProfilePhotoView
 
 app_name = "users"
 

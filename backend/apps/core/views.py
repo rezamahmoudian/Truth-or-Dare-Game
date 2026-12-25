@@ -6,6 +6,7 @@ need it.
 """
 
 import logging
+import time
 
 from django.core.cache import cache
 from django.db import connection
@@ -50,3 +51,19 @@ def health(request) -> JsonResponse:
         {"status": "ok" if healthy else "degraded", "checks": checks},
         status=200 if healthy else 503,
     )
+
+
+def worker_health(request) -> JsonResponse:
+    """A recent successful tick verifies the beat → broker → worker path."""
+    try:
+        tick = cache.get("health:matcher")
+    except Exception:  # noqa: BLE001 - remain observable during cache outages
+        logger.exception("worker heartbeat unavailable")
+        tick = None
+    age = time.time() - tick["completed"] if tick else None
+    healthy = age is not None and -2 <= age <= 15
+    return JsonResponse({
+        "status": "ok" if healthy else "degraded",
+        "age_seconds": round(age, 2) if age is not None else None,
+        "duration_ms": tick["duration_ms"] if tick else None,
+    }, status=200 if healthy else 503)

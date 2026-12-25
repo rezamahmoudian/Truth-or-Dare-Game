@@ -63,7 +63,7 @@ def public_origin():
     value = settings.BILLING_PUBLIC_BASE_URL.rstrip("/")
     try:
         parts = urlsplit(value)
-        parts.port  # Validate malformed/overflowing ports before generating URLs.
+        _ = parts.port  # Validate malformed/overflowing ports before generating URLs.
     except ValueError:
         raise DomainError("payment_unavailable", "نشانی بازگشت پرداخت معتبر نیست.", 503) from None
     local = settings.DEBUG and parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
@@ -79,7 +79,7 @@ def get_gateway(name=None):
         gateway = import_string(path)() if path else None
         if not isinstance(gateway, Gateway) or (gateway.is_test and not settings.DEBUG) or not gateway.configured():
             raise ValueError("unconfigured")
-    except Exception:
+    except Exception:  # noqa: BLE001 - third-party adapter configuration can fail at import or initialization
         raise DomainError("payment_unavailable", "درگاه پرداخت هنوز فعال نیست.", 503) from None
     return gateway
 

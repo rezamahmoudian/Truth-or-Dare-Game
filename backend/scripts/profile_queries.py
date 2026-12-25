@@ -9,15 +9,10 @@ queries the endpoint actually runs. The number to watch is not the absolute
 count but whether it grows with the data.
 """
 
-import contextlib
-import json
 import os
 import pathlib
 import secrets
 import sys
-import time
-import urllib.error
-import urllib.request
 
 import django
 
@@ -33,58 +28,6 @@ from apps.game import services as game_services  # noqa: E402
 from apps.matchmaking import services as mm_services  # noqa: E402
 from apps.users import social  # noqa: E402
 from apps.users.models import User  # noqa: E402
-
-BASE = "http://localhost:8000/api"
-
-results: list[tuple[str, int, int, str]] = []
-
-
-def http(method, path, token=None, body=None):
-    data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(BASE + path, data=data, method=method)
-    request.add_header("Content-Type", "application/json")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(request) as response:
-            raw = response.read().decode()
-            return response.status, (json.loads(raw) if raw else None)
-    except urllib.error.HTTPError as err:
-        raw = err.read().decode()
-        return err.code, (json.loads(raw) if raw else None)
-
-
-def wait_ready(timeout=30.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        with contextlib.suppress(Exception):
-            if http("GET", "/health/")[0] == 200:
-                return
-        time.sleep(0.5)
-    raise SystemExit("API did not become ready")
-
-
-def new_user(name, gender="M"):
-    _, data = http("POST", "/auth/guest/", body={"device_token": secrets.token_hex(24)})
-    token = data["access"]
-    http(
-        "PATCH",
-        "/users/me/",
-        token,
-        {"display_name": name, "gender": gender, "birth_date": "1995-05-05", "avatar": "a3"},
-    )
-    return token, data["user"]["id"]
-
-
-def measure(label, fn, *, scale: str) -> int:
-    """Run `fn` once (warm) then count the queries of a second run."""
-    fn()
-    reset_queries()
-    with CaptureQueriesContext(connection) as ctx:
-        fn()
-    count = len(ctx.captured_queries)
-    results.append((label, count, 0, scale))
-    return count
 
 
 def build_world(rooms: int, friends: int, messages: int):
@@ -126,7 +69,6 @@ def build_world(rooms: int, friends: int, messages: int):
 
 
 def main():
-    wait_ready()
     print("building a small world (5 rooms, 5 friends)…")
     small = build_world(rooms=5, friends=5, messages=6)
     print("building a larger one (20 rooms, 20 friends)…")
@@ -157,7 +99,7 @@ def main():
             lambda u: lambda: (
                 mm_services.queue_sizes(),
                 mm_services.online_count(),
-                mm_services.recently_active(),
+                mm_services.recently_active(u),
             ),
         ),
         (
@@ -205,4 +147,9 @@ def main():
     return 1 if problems else 0
 
 
-raise SystemExit(main())
+if __name__ == "__main__":
+    from django.db import transaction
+    with transaction.atomic():
+        result = main()
+        transaction.set_rollback(True)
+    raise SystemExit(result)

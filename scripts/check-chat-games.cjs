@@ -1,10 +1,10 @@
 // Isolated UI fixture: no real messages, accounts or games are created.
-const {chromium}=require('playwright');
+const { launch } = require('./browser.cjs');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const os=require('node:os');
 (async()=>{
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await launch();
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));

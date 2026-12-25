@@ -4,10 +4,10 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from apps.chat.models import Conversation, Participant, Message
+from apps.chat.models import Conversation, Message, Participant
 from apps.game import services as game
 from apps.game.models import GameSession, Prompt
-from apps.users.models import User, Friendship, Block
+from apps.users.models import Block, Friendship, User
 
 
 @override_settings(AI_PLAYERS_ENABLED=False, CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -17,10 +17,13 @@ class DeepTalkTests(TestCase):
         self.room = Conversation.objects.create(type="ROOM", owner=self.a, max_players=2)
         Participant.objects.bulk_create([Participant(conversation=self.room, user=u) for u in [self.a, self.b]])
         self.friend = Friendship.objects.create(from_user=self.a, to_user=self.b, status="ACCEPTED")
-        self.client = APIClient(); self.client.force_authenticate(self.b)
+        self.client = APIClient()
+        self.client.force_authenticate(self.b)
         self.url = f"/api/conversations/{self.room.pk}/game/"
         for target in ["apps.chat.broadcast.to_users", "apps.chat.broadcast.to_conversation"]:
-            mock = patch(target); mock.start(); self.addCleanup(mock.stop)
+            mock = patch(target)
+            mock.start()
+            self.addCleanup(mock.stop)
         self.bold = self.prompt("bold", "BOLD", intensity=3)
         self.private = self.prompt("private", "FUNNY")
         self.prompt("ordinary", "FRIENDLY")
@@ -64,23 +67,27 @@ class DeepTalkTests(TestCase):
             self.assertEqual(second.prompt_id, self.private.pk)
             game.skip(User.objects.get(pk=second.player_id), second.pk)
         self.assertEqual(Message.objects.filter(type="GAME_PROMPT").count(), 2)
-        session.refresh_from_db(); self.assertEqual(set(session.used_prompt_ids), {self.bold.pk, self.private.pk})
+        session.refresh_from_db()
+        self.assertEqual(set(session.used_prompt_ids), {self.bold.pk, self.private.pk})
         self.assertEqual(session.status, "ACTIVE")
-        self.room.refresh_from_db(); self.assertEqual(self.room.status, "ACTIVE")
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, "ACTIVE")
         turn = game.current_turn(session)
         self.assertEqual(turn.status, "CHOOSING")
         with self.assertRaisesMessage(Exception, "فقط سؤال"):
             game.choose(User.objects.get(pk=turn.player_id), turn.pk, "DARE")
 
     def test_private_only_bank_still_works(self):
-        self.bold.is_active = False; self.bold.save()
+        self.bold.is_active = False
+        self.bold.save()
         with patch("apps.game.services.random.random", return_value=0):
             response = self.start()
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["turn"]["prompt"]["id"], self.private.pk)
 
     def test_deep_requires_accepted_friendship_even_for_room_owner(self):
-        self.friend.status = "PENDING"; self.friend.save()
+        self.friend.status = "PENDING"
+        self.friend.save()
         self.client.force_authenticate(self.a)
         self.assertEqual(self.start().status_code, 403)
         self.assertFalse(GameSession.objects.exists())
@@ -89,12 +96,16 @@ class DeepTalkTests(TestCase):
         self.client.force_authenticate(self.c)
         self.assertEqual(self.start().status_code, 403)
         self.client.force_authenticate(self.a)
-        self.room.max_players = 5; self.room.save()
+        self.room.max_players = 5
+        self.room.save()
         self.assertEqual(self.start().status_code, 403)
-        self.room.max_players = 2; self.room.save()
-        self.b.birth_date = date.today().replace(year=date.today().year - 10); self.b.save()
+        self.room.max_players = 2
+        self.room.save()
+        self.b.birth_date = date.today().replace(year=date.today().year - 10)
+        self.b.save()
         self.assertEqual(self.start().status_code, 403)
-        self.b.birth_date = date(1998, 1, 1); self.b.save()
+        self.b.birth_date = date(1998, 1, 1)
+        self.b.save()
         Block.objects.create(blocker=self.b, blocked=self.a)
         self.assertEqual(self.start().status_code, 403)
         self.assertFalse(GameSession.objects.exists())

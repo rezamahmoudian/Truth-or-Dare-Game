@@ -12,7 +12,6 @@ from apps.chat.attachments import private_storage
 from apps.users.models import User
 from apps.users.photos import encode_photo
 
-
 PORTRAITS = [
     ("رها", "نیک‌منش", "raha.png"),
     ("نیلا", "مهرآیین", "nila.png"),

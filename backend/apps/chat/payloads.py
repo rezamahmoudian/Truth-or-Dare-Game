@@ -27,7 +27,52 @@ def user_payload(user: User | None) -> dict | None:
     }
 
 
-def message_payload(message: Message, viewer: User | None = None) -> dict:
+def _meta_id(message: Message, key: str) -> int:
+    try:
+        return int((message.meta or {}).get(key) or 0)
+    except (ValueError, TypeError):
+        return 0
+
+
+def _feedback_for(messages, viewer):
+    """One aggregate per page. Never put a viewer's vote on a shared event."""
+    from django.db.models import Count, Max, Q
+
+    from apps.game.models import PromptFeedback, PromptFeedbackValue, Turn
+
+    prompts = {m.pk: _meta_id(m, "prompt_id") for m in messages if m.type == "GAME_PROMPT"}
+    legacy = {m.pk: _meta_id(m, "turn_id") for m in messages if m.pk in prompts and not prompts[m.pk]}
+    if legacy:
+        turns = dict(Turn.objects.filter(pk__in=legacy.values()).values_list("pk", "prompt_id"))
+        prompts.update({pk: turns.get(turn) for pk, turn in legacy.items()})
+    if not prompts:
+        return {}
+    annotations = {
+        "positive_count": Count("id", filter=Q(value=PromptFeedbackValue.POSITIVE)),
+        "negative_count": Count("id", filter=Q(value=PromptFeedbackValue.NEGATIVE)),
+    }
+    if viewer is not None:
+        annotations["user_value"] = Max("value", filter=Q(user=viewer))
+    counts = {
+        row.pop("prompt_id"): row
+        for row in PromptFeedback.objects.filter(prompt_id__in=set(prompts.values()))
+        .order_by().values("prompt_id").annotate(**annotations)
+    }
+    return {
+        pk: {"positive_count": 0, "negative_count": 0, "user_value": None, **counts.get(pid, {})}
+        for pk, pid in prompts.items() if pid
+    }
+
+
+def history_payload(messages: list[Message], viewer: User) -> list[dict]:
+    from apps.billing.vip import hydrate
+
+    hydrate(message.sender for message in messages if message.sender_id)
+    feedback = _feedback_for(messages, viewer)
+    return [message_payload(message, viewer, feedback=feedback) for message in messages]
+
+
+def message_payload(message: Message, viewer: User | None = None, *, feedback=None) -> dict:
     reactions: defaultdict[str, list[int]] = defaultdict(list)
     # This is a query unless the caller prefetched `reactions` — history does,
     # and `post_message` primes an empty cache for the message it just wrote.
@@ -36,44 +81,10 @@ def message_payload(message: Message, viewer: User | None = None) -> dict:
 
     meta = dict(message.meta or {})
     if message.type == "GAME_PROMPT":
-        # Keep the question card self-contained in both history and socket
-        # payloads.  Counts are prompt-wide; `user_value` is private to the
-        # viewer and is only filled for history requests.
-        try:
-            prompt_id = int(meta.get("prompt_id"))
-        except (TypeError, ValueError):
-            prompt_id = 0
-        if not prompt_id:
-            # Prompt messages created before feedback was introduced only had
-            # the turn id.  Resolve that legacy shape so old chat history can
-            # still receive votes.
-            try:
-                turn_id = int(meta.get("turn_id"))
-            except (TypeError, ValueError):
-                turn_id = 0
-            if turn_id:
-                from apps.game.models import Turn
-                prompt_id = Turn.objects.filter(pk=turn_id).values_list("prompt_id", flat=True).first() or 0
-        if prompt_id:
-            from apps.game.models import PromptFeedback, PromptFeedbackValue
-            from django.db.models import Count, Q
-
-            totals = PromptFeedback.objects.filter(prompt_id=prompt_id).aggregate(
-                positive=Count("id", filter=Q(value=PromptFeedbackValue.POSITIVE)),
-                negative=Count("id", filter=Q(value=PromptFeedbackValue.NEGATIVE)),
-            )
-            current = None
-            if viewer is not None:
-                current = (
-                    PromptFeedback.objects.filter(prompt_id=prompt_id, user=viewer)
-                    .values_list("value", flat=True)
-                    .first()
-                )
-            meta["feedback"] = {
-                "positive_count": totals["positive"] or 0,
-                "negative_count": totals["negative"] or 0,
-                "user_value": current,
-            }
+        if feedback is None:
+            feedback = _feedback_for([message], viewer)
+        if message.pk in feedback:
+            meta["feedback"] = feedback[message.pk]
 
     return {
         "id": message.pk,

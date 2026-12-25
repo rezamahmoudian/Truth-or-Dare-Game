@@ -1,4 +1,4 @@
-import { clearTokens, getAccessToken } from "@/lib/auth";
+import { clearTokens, getAccessToken, refreshAccess } from "@/lib/auth";
 
 export type SocketStatus = "idle" | "connecting" | "open" | "reconnecting" | "dead";
 
@@ -8,6 +8,7 @@ type StatusHandler = (status: SocketStatus) => void;
 const SUBPROTOCOL = "ft.jwt";
 const PING_INTERVAL_MS = 20_000;
 const MAX_BACKOFF_MS = 30_000;
+const MAX_OUTBOX = 100;
 
 function socketUrl(): string {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -41,8 +42,11 @@ class AppSocket {
   /** Fired after a reconnect so callers can fetch what they missed. */
   private readonly resumeHandlers = new Set<() => void>();
   private hasConnectedBefore = false;
+  private refreshing = false;
+  private renewed = false;
 
   connect(): void {
+    if (this.refreshing) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -57,12 +61,15 @@ class AppSocket {
     const ws = new WebSocket(socketUrl(), [SUBPROTOCOL, token]);
     this.ws = ws;
 
-    ws.onopen = () => {
+    // An accepted handshake can still be rejected with 4401. Only send
+    // queued writes once the server has joined the authenticated user group.
+    const ready = () => {
+      this.renewed = false;
       this.attempts = 0;
       this.setStatus("open");
 
       for (const conversationId of this.subscriptions) {
-        this.raw({ type: "conv.subscribe", data: { conversation_id: conversationId } });
+        if (this.status === "open") this.raw({ type: "conv.subscribe", data: { conversation_id: conversationId } });
       }
       while (this.outbox.length) {
         const frame = this.outbox.shift();
@@ -75,31 +82,44 @@ class AppSocket {
     };
 
     ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
       try {
         const frame = JSON.parse(event.data as string) as {
           type: string;
           data: Record<string, unknown>;
         };
+        if (frame.type === "ready") ready();
         this.eventHandlers.forEach((handler) => handler(frame.type, frame.data ?? {}));
       } catch {
         /* a frame we cannot parse is not worth killing the connection over */
       }
     };
 
-    ws.onclose = (event) => {
+    ws.onclose = async (event) => {
+      if (this.ws !== ws) return;
       this.stopPing();
       this.ws = null;
       if (this.closedOnPurpose) return;
 
-      // 4401 means the token was rejected, not that the network failed.
-      // Reconnecting with the same credential would loop forever, so the
-      // session is cleared and the app re-authenticates from the top.
       if (event.code === 4401) {
-        clearTokens();
-        this.setStatus("dead");
-        location.reload();
-        return;
+        this.setStatus("reconnecting");
+        this.refreshing = true;
+        try {
+          if (!this.renewed && await refreshAccess(token)) {
+            this.renewed = true;
+          } else if (!this.closedOnPurpose) {
+            clearTokens();
+            this.setStatus("dead");
+            location.reload();
+            return;
+          }
+        } catch {
+          // A network failure leaves both tokens available for another try.
+        } finally {
+          this.refreshing = false;
+        }
       }
+      if (this.closedOnPurpose) return;
       this.scheduleReconnect();
     };
 
@@ -145,10 +165,18 @@ class AppSocket {
     this.statusHandlers.forEach((handler) => handler(status));
   }
 
-  private raw(frame: unknown): void {
+  private raw(frame: { type: string; data: Record<string, unknown> }): void {
     const text = JSON.stringify(frame);
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(text);
-    else this.outbox.push(text);
+    if (this.status === "open" && this.ws?.readyState === WebSocket.OPEN) this.ws.send(text);
+    else if (["ping", "chat.read", "chat.typing", "conv.subscribe", "conv.unsubscribe"].includes(frame.type)) return;
+    else if (this.outbox.length < MAX_OUTBOX) this.outbox.push(text);
+    else {
+      const { data } = frame;
+      this.eventHandlers.forEach(handler => handler("error", {
+        code: "queue_full", client_id: data?.client_id,
+        message: "صف ارسال پر شده است. بعد از اتصال دوباره تلاش کن.",
+      }));
+    }
   }
 
   // -- public API --------------------------------------------------------
@@ -158,17 +186,17 @@ class AppSocket {
     // Anything queued while offline goes out on the next open. Sends carry a
     // client_id, so a frame that was actually delivered before the drop is
     // recognised as a duplicate by the server rather than posted twice.
-    if (this.ws?.readyState !== WebSocket.OPEN) this.connect();
+    if (!this.closedOnPurpose && this.ws?.readyState !== WebSocket.OPEN && this.reconnectTimer === null) this.connect();
   }
 
   subscribe(conversationId: string): void {
     this.subscriptions.add(conversationId);
-    this.raw({ type: "conv.subscribe", data: { conversation_id: conversationId } });
+    if (this.status === "open") this.raw({ type: "conv.subscribe", data: { conversation_id: conversationId } });
   }
 
   unsubscribe(conversationId: string): void {
     this.subscriptions.delete(conversationId);
-    this.raw({ type: "conv.unsubscribe", data: { conversation_id: conversationId } });
+    if (this.status === "open") this.raw({ type: "conv.unsubscribe", data: { conversation_id: conversationId } });
   }
 
   onEvent(handler: EventHandler): () => void {
@@ -192,6 +220,7 @@ class AppSocket {
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.stopPing();
+    this.outbox.length = 0;
     this.ws?.close();
     this.ws = null;
     this.setStatus("idle");

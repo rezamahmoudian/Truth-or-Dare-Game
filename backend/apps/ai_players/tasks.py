@@ -15,6 +15,7 @@ from apps.game.models import TurnStatus
 
 from . import client, services
 from .models import AIConversation, AIRequest
+
 # Register the probe on the same workers that produce replies.
 from .readiness import mark_unavailable, probe_ticket  # noqa: F401
 

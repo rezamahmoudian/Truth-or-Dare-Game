@@ -46,9 +46,9 @@ export function WaitingOverlay({ ticket, title }: { ticket: MatchTicket; title: 
     const check = async () => {
       try { if (document.visibilityState === "visible") await resume(); }
       catch { /* Socket reconnect and the next check both retry. */ }
-      if (!stopped) timer = window.setTimeout(() => void check(), 5000);
+      if (!stopped) timer = window.setTimeout(() => void check(), 4500 + Math.random() * 1000);
     };
-    timer = window.setTimeout(() => void check(), 5000);
+    timer = window.setTimeout(() => void check(), 4500 + Math.random() * 1000);
     const visible = () => { if (document.visibilityState === "visible") void resume().catch(() => undefined); };
     document.addEventListener("visibilitychange", visible);
     return () => { stopped = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
@@ -89,6 +89,7 @@ export function WaitingOverlay({ ticket, title }: { ticket: MatchTicket; title: 
         {SEARCH_TIPS[tipIndex]}
       </p>
 
+      {ticket.ai_fallback_at && <p className="text-sm text-muted">اگر بعد از دو دقیقه هم‌بازی پیدا نشد، ممکنه به هوش مصنوعی وصل بشی.</p>}
       {ticket.widened && (
         <p className="surface-card animate-rise rounded-card px-4 py-3 text-[13px] leading-relaxed text-muted">
           کمی بیشتر می‌گردیم تا زودتر یکی پیدا شود…

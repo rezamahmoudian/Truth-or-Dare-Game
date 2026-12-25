@@ -6,9 +6,11 @@ they matched each other produces split rooms, which is miserable to reproduce
 and trivial to prevent by serialising the decision.
 """
 
+import heapq
 import logging
 from collections import Counter, defaultdict
 from datetime import timedelta
+from itertools import batched
 
 from django.conf import settings
 from django.db import transaction
@@ -56,16 +58,17 @@ def used_today(user: User, mode: MatchMode) -> int:
     ).count()
 
 
-def remaining_today(user: User, mode: MatchMode) -> int | None:
+def remaining_today(user: User, mode: MatchMode, *, usage=None) -> int | None:
     if mode.requires_premium and not mode.is_ai:
         return 0
     if not mode.daily_limit:
         return None
-    return max(0, mode.daily_limit - used_today(user, mode))
+    used = used_today(user, mode) if usage is None else usage.get(mode.pk, 0)
+    return max(0, mode.daily_limit - used)
 
 
 @transaction.atomic
-def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: bool = False) -> MatchTicket:
+def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: bool = False, allow_ai_fallback: bool = True) -> MatchTicket:
     # Admission/cancellation/matching serialize by user, then conversation,
     # ticket, and finally wallets (ascending user id). Financial writers never
     # acquire an application lock after taking a wallet lock.
@@ -93,30 +96,28 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
         raise DomainError("too_young", "این حالت برای سن شما نیست.", 403)
 
     existing = active_ticket(user)
-    if existing:
-        # Re-enqueueing the same mode is what a reconnecting client does; it is
-        # not an error, and minting a second ticket would put them in the queue
-        # twice.
-        if existing.mode_id == mode.pk:
-            return existing
+    # Reconnecting to the same search must not mint another ticket.
+    if existing and existing.mode_id == mode.pk:
+        return existing
 
-    from apps.matchmaking import quota
     from apps.billing import wallets
+    from apps.matchmaking import quota
     # Starting a new search ends the unsettled participation in earlier games.
     # Lock every affected room first, then every affected wallet in stable order.
     conversations = list(Conversation.objects.select_for_update().filter(
         pk__in=MatchTicket.objects.filter(user=user, state=TicketState.MATCHED,
             quota_consumed_at__isnull=True, quota_closed_at__isnull=True).values("conversation_id")
     ).order_by("pk"))
-    wallet_users = {user.pk}
+    exhausted = remaining_today(user, mode) == 0
+    wallet_users = {user.pk} if exhausted or (existing and existing.uses_credit) else set()
     wallet_users.update(MatchTicket.objects.filter(conversation__in=conversations,
         uses_credit=True, quota_consumed_at__isnull=True, quota_closed_at__isnull=True).values_list("user_id", flat=True))
     for user_id in sorted(wallet_users):
         wallets.locked_wallet(user_id)
     for conversation in conversations:
         quota.close_pending(conversation.pk)
-    needs_credit = remaining_today(user, mode) == 0 and not mode.is_ai
-    if remaining_today(user, mode) == 0:
+    needs_credit = exhausted and not mode.is_ai
+    if exhausted:
         if mode.is_ai or wallets.wallet_snapshot(user)["available"] == 0 and not existing:
             raise DomainError("daily_limit", "سهمیهٔ رایگان تمام شده و اعتبار آزادی نداری.", 429)
         if not use_credit:
@@ -124,6 +125,7 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
     if existing:
         cancel(user, notify=False)
 
+    from apps.ai_players.services import available
     ticket = MatchTicket.objects.create(
             user=user,
             mode=mode,
@@ -137,7 +139,7 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
                                 if needs_credit or mode.daily_limit else None),
             ai_consent=ai_consent,
             ai_fallback_at=(timezone.now() + timedelta(seconds=AI_FALLBACK_SECONDS)
-                            if not needs_credit and not mode.is_ai and mode.size_min == mode.size_max == 2
+                            if allow_ai_fallback and available() and not needs_credit and not mode.is_ai and mode.size_min == mode.size_max == 2
                             and user.age is not None and user.age >= 18 and not user.is_ai else None),
     )
     if needs_credit:
@@ -221,22 +223,53 @@ def queue_sizes() -> dict[tuple[int, int], int]:
     return {(row["size_min"], row["size_max"]): row["total"] for row in rows}
 
 
-def recently_active(viewer: User, limit: int = 12) -> list[User]:
+def lobby_presence():
+    """Share short-lived candidate IDs only. Recheck blocks and visibility per viewer."""
+    from random import sample
+
+    from django.core.cache import cache
+
+    from apps.billing.models import ItemUse, VIPSpotlight
+    from apps.chat.presence import app_online_ids
+
+    key = "lobby:online-sample:v1"
+    snapshot = cache.get(key)
+    if snapshot is not None:
+        return snapshot
+    ids = app_online_ids()
+    count = online_count(ids)
+    if len(ids) <= 256:
+        return ids, count
+
+    now = timezone.now()
+    # Include current spotlight owners before sampling ordinary players.
+    featured = set(VIPSpotlight.objects.filter(
+        starts_at__lte=now, ends_at__gt=now, subscription__revoked_at__isnull=True,
+    ).values_list("subscription__user_id", flat=True))
+    featured.update(ItemUse.objects.filter(ends_at__gt=now).values_list("user_id", flat=True))
+    candidates = set(sample(ids, 256)) | featured.intersection(ids)
+    snapshot = (list(candidates), count)
+    cache.set(key, snapshot, timeout=2)
+    return snapshot
+
+
+def recently_active(viewer: User, limit: int = 12, *, online=None) -> list[User]:
     """Random sample of people with a live app socket, excluding blocked pairs.
 
     Guests without a finished profile are skipped — a row of blank avatars
     makes the app look emptier than it is, not fuller.
     """
-    from apps.chat.presence import app_online_ids
-    from apps.billing.vip import hydrate
-    from apps.billing.models import VIPSpotlight, ItemUse
     from django.db.models import Exists, OuterRef
+
+    from apps.billing.models import ItemUse, VIPSpotlight
+    from apps.billing.vip import hydrate
+    from apps.chat.presence import app_online_ids
     now = timezone.now()
     spotlight = VIPSpotlight.objects.filter(subscription__user_id=OuterRef("pk"),
         starts_at__lte=now, ends_at__gt=now, subscription__revoked_at__isnull=True,
         subscription__starts_at__lte=now, subscription__ends_at__gt=now)
     eligible = (
-        User.objects.filter(is_active=True, is_ai=False, pk__in=app_online_ids())
+        User.objects.filter(is_active=True, is_ai=False, pk__in=app_online_ids() if online is None else online)
         .exclude(pk=viewer.pk)
         .exclude(pk__in=viewer.blocks_made.values_list("blocked_id", flat=True))
         .exclude(pk__in=viewer.blocks_received.values_list("blocker_id", flat=True))
@@ -252,9 +285,9 @@ def recently_active(viewer: User, limit: int = 12) -> list[User]:
     return hydrate(highlighted + others)
 
 
-def online_count() -> int:
+def online_count(online=None) -> int:
     from apps.chat.presence import app_online_ids
-    return User.objects.filter(is_active=True, is_ai=False, pk__in=app_online_ids()).count()
+    return User.objects.filter(is_active=True, is_ai=False, pk__in=app_online_ids() if online is None else online).count()
 
 
 def _notify(ticket: MatchTicket, event: str, extra: dict | None = None) -> None:
@@ -313,13 +346,9 @@ def _recent_partners(user_ids: list[int]) -> dict[int, set[int]]:
     cutoff = timezone.now() - timedelta(
         minutes=settings.MATCH_RECENT_PARTNER_MINUTES
     )
-    conversation_ids = Participant.objects.filter(
-        user_id__in=user_ids, conversation__created_at__gte=cutoff
-    ).values_list("conversation_id", flat=True)
-
     members = defaultdict(set)
     for conversation_id, user_id in Participant.objects.filter(
-        conversation_id__in=list(conversation_ids)
+        user_id__in=user_ids, conversation__created_at__gte=cutoff
     ).values_list("conversation_id", "user_id"):
         members[conversation_id].add(user_id)
 
@@ -342,7 +371,6 @@ def _active_partners(user_ids: list[int]) -> dict[int, set[int]]:
     members = defaultdict(set)
     rows = Participant.objects.filter(
         conversation__status__in=(ConversationStatus.WAITING, ConversationStatus.ACTIVE),
-        conversation__participants__user_id__in=user_ids,
         left_at__isnull=True,
         user_id__in=user_ids,
     ).values_list("conversation_id", "user_id")
@@ -380,52 +408,84 @@ def _match_once() -> dict:
     if not tickets:
         return {"queued": 0}
 
-    expired = _expire_stale(tickets)
+    from apps.ai_players.services import fallback_enabled
+
+    fallback = fallback_enabled()
+    expired = _expire_stale(tickets, fallback=fallback)
     tickets = [t for t in tickets if t.state == TicketState.QUEUED]
 
     from apps.ai_players.services import match_ticket
     ai_matched = sum(match_ticket(t) for t in tickets if t.mode.is_ai)
     tickets = [t for t in tickets if not t.mode.is_ai]
 
-    widened = _widen_overdue(tickets)
+    newly_widened = _widen_ids(tickets)
+    widened = len(newly_widened)
 
-    groups = [group for group in _form_groups(tickets) if _commit_group(group) is not None]
+    proposed = _form_groups(tickets)
+    limit = settings.MATCH_MAX_GROUPS_PER_TICK
+    groups = [group for group in proposed[:limit] if _commit_group(group) is not None]
+    # A deferred human pair must not be split by AI fallback on this tick.
+    reserved = {t.pk for group in proposed for t in group}
 
-    # Everyone still waiting gets a heartbeat so the screen keeps moving.
     matched_ids = {t.pk for group in groups for t in group}
-    for ticket in tickets:
-        if ticket.pk not in matched_ids:
-            if match_ticket(ticket):
+    # Only due tickets need the transactional AI checks. The client already
+    # ticks its clock locally and polls for recovery. Push changes, not ticks.
+    now = timezone.now()
+    if fallback:
+        for ticket in tickets:
+            if (ticket.pk not in reserved and ticket.ai_fallback_at
+                    and ticket.ai_fallback_at <= now and not ticket.uses_credit
+                    and match_ticket(ticket)):
                 ai_matched += 1
-            else:
-                ticket.refresh_from_db()
-                if ticket.state == TicketState.QUEUED:
-                    _notify(ticket, "mm.searching")
+    if newly_widened:
+        sizes = queue_sizes()
+        waiting = MatchTicket.objects.filter(
+            pk__in=newly_widened, state=TicketState.QUEUED
+        ).select_related("mode")
+        updates = [
+            (ticket.user_id, "mm.searching", ticket_payload(
+                ticket, waited=_waited(ticket), fallback=fallback,
+                queue_size=sizes.get((ticket.size_min, ticket.size_max), 0),
+            )) for ticket in waiting
+        ]
+        transaction.on_commit(lambda: broadcast.to_many(updates))
 
     return {
         "queued": len(tickets),
         "matched": len(matched_ids) + ai_matched,
         "groups": len(groups),
+        "deferred_groups": max(0, len(proposed) - limit),
         "widened": widened,
         "expired": expired,
     }
 
 
-def _expire_stale(tickets: list[MatchTicket]) -> int:
-    from apps.ai_players.models import AISettings
+def _expire_stale(tickets: list[MatchTicket], *, fallback=None) -> int:
+    from apps.ai_players.services import fallback_enabled
     from apps.billing.models import MatchCreditReservation, ReservationStatus
-    fallback_enabled = AISettings.load().fallback_enabled
+    if fallback is None:
+        fallback = fallback_enabled()
+    holds = {
+        hold.ticket_id: hold
+        for hold in MatchCreditReservation.objects.filter(
+            ticket_id__in=[t.pk for t in tickets if t.uses_credit],
+        ).select_related("entitlement")
+    }
     count = 0
+    free = []
     for ticket in tickets:
         limit = settings.MATCH_TICKET_TTL_SECONDS
-        if fallback_enabled and ticket.ai_fallback_at:
+        if fallback and ticket.ai_fallback_at and not ticket.uses_credit:
             limit = max(limit, int((ticket.ai_fallback_at - ticket.created_at).total_seconds()) + 120)
         funding_ended = bool(ticket.funding_expires_at and ticket.funding_expires_at <= timezone.now())
         if ticket.uses_credit:
-            reservation = MatchCreditReservation.objects.filter(ticket=ticket).select_related("entitlement").first()
+            reservation = holds.get(ticket.pk)
             funding_ended = funding_ended or not reservation or reservation.status != ReservationStatus.HELD or bool(
                 reservation.entitlement.expires_at and reservation.entitlement.expires_at <= timezone.now())
         if _waited(ticket) < limit and not funding_ended:
+            continue
+        if not ticket.uses_credit:
+            free.append(ticket)
             continue
         changed = _expire_ticket(ticket)
         if not changed:
@@ -436,7 +496,32 @@ def _expire_stale(tickets: list[MatchTicket]) -> int:
         # the one that always fills.
         _notify(ticket, "mm.expired", {"suggested_mode": "group"})
         count += 1
+    for batch in batched(free, 200):
+        count += _expire_free(batch)
     return count
+
+
+@transaction.atomic
+def _expire_free(tickets):
+    """Expire a burst without one transaction and queue count per player."""
+    lock_players(t.user_id for t in tickets)
+    rows = MatchTicket.objects.select_for_update().filter(
+        pk__in=[t.pk for t in tickets], uses_credit=False,
+    ).order_by("pk")
+    states = dict(rows.values_list("pk", "state"))
+    ids = [pk for pk, state in states.items() if state == TicketState.QUEUED]
+    MatchTicket.objects.filter(pk__in=ids).update(state=TicketState.EXPIRED)
+    updates = []
+    for ticket in tickets:
+        state = states.get(ticket.pk, TicketState.CANCELLED)
+        if state != TicketState.QUEUED:
+            ticket.state = state
+            continue
+        ticket.state = TicketState.EXPIRED
+        payload = ticket_payload(ticket, waited=_waited(ticket), fallback=False)
+        updates.append((ticket.user_id, "mm.expired", {**payload, "suggested_mode": "group"}))
+    transaction.on_commit(lambda: broadcast.to_many(updates))
+    return len(ids)
 
 
 @transaction.atomic
@@ -454,18 +539,20 @@ def _expire_ticket(ticket):
 
 
 def _widen_overdue(tickets: list[MatchTicket]) -> int:
-    count = 0
-    for ticket in tickets:
-        if ticket.uses_credit or ticket.widened or _waited(ticket) < ticket.mode.widen_after_seconds:
-            continue
+    return len(_widen_ids(tickets))
+
+
+def _widen_ids(tickets: list[MatchTicket]) -> list[int]:
+    due = [t for t in tickets if not t.uses_credit and not t.widened
+           and _waited(t) >= t.mode.widen_after_seconds]
+    if not due:
+        return []
+    ids = [t.pk for t in due]
+    MatchTicket.objects.filter(pk__in=ids, state=TicketState.QUEUED).update(widened=True)
+    for ticket in due:
         ticket.widened = True
-        ticket.save(update_fields=["widened"])
-        logger.info(
-            "mm.widened",
-            extra={"event": "mm.widened", "user_id": ticket.user_id},
-        )
-        count += 1
-    return count
+    logger.info("mm.widened", extra={"event": "mm.widened", "count": len(ids)})
+    return ids
 
 
 def _priority_times(tickets):
@@ -521,26 +608,55 @@ def _form_groups(tickets: list[MatchTicket]) -> list[list[MatchTicket]]:
     # arrival should go to that queue first. Remaining tickets can still use
     # the usual relaxed matching rules below.
     by_age = sorted(tickets, key=lambda t: (priority_times[t.pk], t.created_at, t.pk))
+    def candidates(sequence):
+        # Partition by every attribute used in _compatible. Each bucket is in
+        # priority order. A missing gender need never scan the entire queue.
+        pools = defaultdict(dict)
+        ranks = {}
+        for rank, ticket in enumerate(sequence):
+            if ticket.pk not in used:
+                key = (ticket.size_min, ticket.size_max, ticket.my_gender,
+                       _effective_want_gender(ticket), _effective_category(ticket))
+                pools[key][ticket.pk] = ticket
+                ranks[ticket.pk] = rank
+
+        def eligible(seed, gender=None):
+            buckets = []
+            for key, pool in pools.items():
+                if not pool or (gender and key[2] != gender):
+                    continue
+                if _compatible(seed, next(iter(pool.values()))):
+                    buckets.append(pool.values())
+            return heapq.merge(*buckets, key=lambda t: ranks[t.pk])
+
+        def discard(ticket):
+            key = (ticket.size_min, ticket.size_max, ticket.my_gender,
+                   _effective_want_gender(ticket), _effective_category(ticket))
+            pools[key].pop(ticket.pk, None)
+
+        return eligible, discard
+
+    eligible, discard = candidates(by_age)
     for seed in by_age:
         if seed.pk in used or seed.mode.is_ai or not seed.want_gender or (seed.size_min, seed.size_max) != (2, 2):
             continue
-        candidate = next((
-            ticket for ticket in by_age
-            if ticket.pk != seed.pk and ticket.pk not in used
-            and ticket.my_gender == seed.want_gender and allowed(seed, ticket)
-        ), None)
+        candidate = next((t for t in eligible(seed, seed.want_gender)
+                          if t.pk != seed.pk and allowed(seed, t)), None)
         if candidate is not None:
             used.update((seed.pk, candidate.pk))
+            discard(seed)
+            discard(candidate)
             groups.append([seed, candidate])
 
-    for index, seed in enumerate(ordered):
+    eligible, discard = candidates(ordered)
+    for seed in ordered:
         if seed.pk in used:
             continue
-
+        discard(seed)
         group = [seed]
-        for candidate in ordered[index + 1 :]:
-            if candidate.pk in used or len(group) >= seed.size_max:
-                continue
+        for candidate in eligible(seed):
+            if len(group) >= seed.size_max:
+                break
             if all(allowed(member, candidate) for member in group):
                 group.append(candidate)
 
@@ -551,6 +667,8 @@ def _form_groups(tickets: list[MatchTicket]) -> list[list[MatchTicket]]:
         enough = len(group) >= seed.size_min and any(t.widened for t in group)
 
         if full or enough:
+            for member in group:
+                discard(member)
             used.update(t.pk for t in group)
             groups.append(group)
 
@@ -566,6 +684,9 @@ def _commit_group(group: list[MatchTicket]) -> Conversation | None:
     group = locked
     # Revalidate fresh snapshots before opening a room.
     if any(not _compatible(a, b) for i, a in enumerate(group) for b in group[i + 1:]):
+        return None
+    ids = [t.user_id for t in group]
+    if _blocked_pairs(ids):
         return None
     from apps.billing.models import MatchCreditReservation, ReservationStatus
     from apps.billing.wallets import locked_wallet, sync_wallet

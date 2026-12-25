@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import date, timedelta
 from threading import Barrier
 from unittest.mock import patch
@@ -11,7 +12,13 @@ from rest_framework.test import APIClient
 
 from apps.ai_players.services import match_ticket
 from apps.billing import wallets
-from apps.billing.models import GrantSource, LedgerKind, MatchCreditReservation, ReservationStatus, WalletLedger
+from apps.billing.models import (
+    GrantSource,
+    LedgerKind,
+    MatchCreditReservation,
+    ReservationStatus,
+    WalletLedger,
+)
 from apps.chat import services as chat
 from apps.chat.models import Conversation
 from apps.core.errors import DomainError
@@ -332,10 +339,8 @@ class MatchBillingRaces(Fixtures, TransactionTestCase):
         MatchTicket.objects.filter(conversation=self.room).update(matched_at=timezone.now() - timedelta(seconds=70))
         chat.post_message(conversation=self.room, sender=self.user, body="سلام")
         def reply():
-            try:
+            with suppress(DomainError):  # Closing the room may win the lock.
                 chat.post_message(conversation=self.room, sender=self.other, body="سلام")
-            except DomainError:
-                pass  # Closing the room may win the lock.
         self.race(reply, lambda: chat.close_room(self.user, self.room))
         result = MatchCreditReservation.objects.get(ticket=self.ticket)
         self.assertIn(result.status, [ReservationStatus.CONSUMED, ReservationStatus.RELEASED])

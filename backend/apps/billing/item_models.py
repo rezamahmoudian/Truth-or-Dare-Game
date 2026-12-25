@@ -1,5 +1,6 @@
 """Digital goods use their own inventory; request credits remain request credits."""
 import uuid
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -43,6 +44,9 @@ class DigitalItem(models.Model):
         verbose_name_plural = "آیتم‌های فروشگاه"
         constraints = [models.CheckConstraint(condition=Q(units__gte=1, units__lte=100, spotlight_minutes__gte=1, spotlight_minutes__lte=60), name="billing_item_bounds")]
 
+    def __str__(self):
+        return self.product.title
+
     def clean(self):
         if self.product_id and self.product.kind != "ITEM":
             raise ValidationError("محصول باید از نوع آیتم باشد.")
@@ -54,9 +58,6 @@ class DigitalItem(models.Model):
             old = DigitalItem.objects.get(pk=self.pk)
             if old.kind != self.kind or old.visual != self.visual:
                 raise ValidationError("نوع و طرح آیتم فروخته‌شده را عوض نکنید؛ آیتم تازه بسازید.")
-
-    def __str__(self):
-        return self.product.title
 
 
 class InventoryGrant(models.Model):
@@ -74,6 +75,9 @@ class InventoryGrant(models.Model):
                        models.CheckConstraint(condition=Q(order__isnull=False, reward_key__isnull=True) | Q(order__isnull=True, reward_key__isnull=False), name="billing_inventory_source")]
         verbose_name_plural = "موجودی آیتم‌ها"
 
+    def __str__(self):
+        return f"آیتم {self.item_id} / کاربر {self.user_id}"
+
 
 class ItemUse(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="item_uses")
@@ -88,6 +92,9 @@ class ItemUse(models.Model):
         constraints = [models.UniqueConstraint(fields=["user", "idempotency_key"], name="billing_item_use_idempotent")]
         verbose_name_plural = "مصرف آیتم و هدیه‌ها"
 
+    def __str__(self):
+        return f"مصرف {self.pk} / کاربر {self.user_id}"
+
 
 class UserAppearance(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
@@ -95,6 +102,9 @@ class UserAppearance(models.Model):
 
     class Meta:
         verbose_name_plural = "ظاهر انتخابی کاربران"
+
+    def __str__(self):
+        return f"ظاهر کاربر {self.user_id}"
 
 
 class RewardSession(models.Model):
@@ -112,3 +122,6 @@ class RewardSession(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["provider", "event_id"], name="billing_reward_event_once")]
         verbose_name_plural = "جلسه‌های تبلیغ جایزه‌ای"
+
+    def __str__(self):
+        return f"جایزه {self.pk} / {self.provider}"

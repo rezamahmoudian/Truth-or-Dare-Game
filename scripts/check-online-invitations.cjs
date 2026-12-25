@@ -1,11 +1,11 @@
 // Isolated browser fixtures: no requests or messages are sent to real accounts.
-const { chromium } = require("playwright");
+const { launch } = require('./browser.cjs');
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const os = require("node:os");
 
 (async () => {
-  const browser = await chromium.launch({channel:"msedge",headless:true});
+  const browser = await launch();
   try {
     const page = await browser.newPage({viewport:{width:390,height:844}});
     const errors=[]; page.on("pageerror", e=>errors.push(e.message));
@@ -34,6 +34,7 @@ const os = require("node:os");
         accepted++; invitations={incoming:[],outgoing:[],ready:[{...invite,status:"ACCEPTED",conversation_id:"game-room"}]};
         return route.fulfill({json:{...invite,status:"ACCEPTED",conversation_id:"game-room"}});
       }
+      if(url.pathname==="/api/friends/22/conversation/") return route.fulfill({json:{conversation_id:"friend-room"}});
       if(url.pathname==="/api/friends/22/accept/") {
         friends={friends:[person],incoming:[],outgoing:[]};
         return route.fulfill({json:{conversation_id:"friend-room",user:{...person,relation:"FRIENDS"}}});
@@ -47,6 +48,7 @@ const os = require("node:os");
       const {default:ReactDOM}=await import('/node_modules/.vite/deps/react-dom_client.js');
       const source=await (await fetch('/src/features/play/PlayScreen.tsx')).text();
       const {MemoryRouter,Routes,Route,useParams}=await import(source.match(/"([^"]*react-router-dom[^\"]*)"/)[1]);
+      const {PublicProfileScreen}=await import('/src/features/profile/PublicProfileScreen.tsx');
       const {PlayScreen}=await import('/src/features/play/PlayScreen.tsx');
       const {GameInvitationsScreen}=await import('/src/features/play/GameInvitations.tsx');
       const {FriendsScreen}=await import('/src/features/friends/FriendsScreen.tsx');
@@ -54,7 +56,7 @@ const os = require("node:os");
       const el=React.createElement;
       function Room(){return el('p',{'data-testid':'room'},useParams().id)}
       ReactDOM.createRoot(document.getElementById('root')).render(el(MemoryRouter,{initialEntries:[location.search.includes('friends')?'/friends':'/']},el(Routes,null,
-        el(Route,{path:'/',element:el(PlayScreen)}),el(Route,{path:'/invitations',element:el(GameInvitationsScreen)}),el(Route,{path:'/friends',element:el(FriendsScreen)}),el(Route,{path:'/c/:id',element:el(Room)}))));
+        el(Route,{path:'/people/:userId',element:el(PublicProfileScreen)}),el(Route,{path:'/',element:el(PlayScreen)}),el(Route,{path:'/invitations',element:el(GameInvitationsScreen)}),el(Route,{path:'/friends',element:el(FriendsScreen)}),el(Route,{path:'/c/:id',element:el(Room)}))));
     </script></body></html>`}));
     await page.goto("http://localhost:5173/__online-ui");
     await page.getByRole("button",{name:"پروفایل مهسا",exact:true}).click();
@@ -62,12 +64,12 @@ const os = require("node:os");
     await page.getByRole("button",{name:"+ افزودن دوست",exact:true}).click();
     await page.getByRole("button",{name:"در انتظار…",exact:true}).waitFor();
     assert.equal(friendSent,1);
-    await page.getByRole("button",{name:"🎲 درخواست بازی دونفره",exact:true}).click();
-    await page.getByText(/دعوت فرستاده شد/).waitFor(); assert.equal(gameSent,1);
+    await page.getByRole("button",{name:"🎲 دعوت به بازی",exact:true}).click();
+    await page.getByText(/دعوت بازی فرستاده شد/).waitFor(); assert.equal(gameSent,1);
     await page.setViewportSize({width:320,height:740});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.screenshot({path:path.join(os.tmpdir(),"ft-online-profile.png")});
-    await page.getByRole("button",{name:"بستن",exact:true}).click();
+    await page.getByRole("button",{name:/بازگشت/}).click();
     assert.equal(await page.getByRole("button",{name:"لغو دعوت",exact:true}).count(),0);
     await page.getByRole("button",{name:/^دعوت‌ها/}).click();
     await page.getByRole("button",{name:/ارسالی/}).click();
@@ -88,6 +90,7 @@ const os = require("node:os");
     friends={friends:[],outgoing:[],incoming:[{id:9,user:{...person,relation:"INCOMING"},direction:"incoming",created_at:new Date().toISOString()}]};
     await page.goto("http://localhost:5173/__online-ui?friends");
     await page.getByRole("button",{name:"قبول درخواست",exact:true}).click();
+    await page.getByRole("button",{name:/پیام بده/}).click();
     await page.getByTestId("room").waitFor(); assert.equal(await page.getByTestId("room").textContent(),"friend-room");
     assert.deepEqual(errors,[]);
     console.log("PASS separate invitation inbox, 40-invite batching, mobile layout, game acceptance and friend acceptance");

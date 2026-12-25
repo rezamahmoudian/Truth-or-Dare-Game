@@ -24,17 +24,31 @@ class ModeListView(APIView):
 
 
 def _modes_for(user) -> list[dict]:
+    from datetime import timedelta
+
+    from django.conf import settings
+    from django.db.models import Count
+    from django.utils import timezone
+
     from apps.billing.wallets import wallet_snapshot
-    credit_available = wallet_snapshot(user)["available"]
+    from apps.matchmaking.models import MatchTicket
+
+    # Loading the lobby should not create or lock a wallet for every free user.
+    credit_available = wallet_snapshot(user)["available"] if settings.MONETIZATION_ENABLED else 0
+    modes = list(MatchMode.objects.filter(is_active=True))
+    usage = dict(MatchTicket.objects.filter(
+        user=user, uses_credit=False, mode_id__in=[m.pk for m in modes if m.daily_limit],
+        quota_consumed_at__gte=timezone.now() - timedelta(hours=24),
+    ).values("mode_id").annotate(total=Count("id")).values_list("mode_id", "total"))
     sizes = services.queue_sizes()
     return [
         mode_payload(
             mode,
-            remaining=services.remaining_today(user, mode),
+            remaining=services.remaining_today(user, mode, usage=usage),
             credit_available=credit_available,
             queue_size=0 if mode.is_ai else sizes.get((mode.size_min, mode.size_max), 0),
         )
-        for mode in MatchMode.objects.filter(is_active=True)
+        for mode in modes
     ]
 
 
@@ -49,13 +63,17 @@ class LobbyView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request) -> Response:
+        from apps.ai_players.services import available
+        online, count = services.lobby_presence()
+        ai = AISettings.load().public_payload()
+        ai["fallback_enabled"] = ai["fallback_enabled"] and available()
         return Response(
             {
                 "modes": _modes_for(request.user),
-                "ai_settings": AISettings.load().public_payload(),
-                "online_count": services.online_count(),
+                "ai_settings": ai,
+                "online_count": count,
                 "active_people": [
-                    person_payload(user) for user in services.recently_active(request.user)
+                    person_payload(user) for user in services.recently_active(request.user, online=online)
                 ],
             }
         )
@@ -83,7 +101,8 @@ class MatchView(APIView):
             raise DomainError("ai_consent_required", "برای شروع، دکمهٔ شروع بازی را بزن.", 400)
 
         ticket = services.enqueue(request.user, mode_key, ai_consent=request.data.get("ai_consent") is True,
-                                  use_credit=request.data.get("use_credit") is True)
+                                  use_credit=request.data.get("use_credit") is True,
+                                  allow_ai_fallback=request.data.get("allow_ai_fallback", True) is True)
         return Response(
             ticket_payload(ticket), status=status.HTTP_201_CREATED
         )

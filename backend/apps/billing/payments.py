@@ -9,9 +9,17 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.errors import DomainError
+
 from . import services
-from .gateways import (CheckoutResult, GatewayDeclined, VerificationResult, get_gateway,
-                       payments_enabled, public_origin, valid_redirect)
+from .gateways import (
+    CheckoutResult,
+    GatewayDeclined,
+    VerificationResult,
+    get_gateway,
+    payments_enabled,
+    public_origin,
+    valid_redirect,
+)
 from .models import Order, OrderStatus, PaymentAttempt, PaymentCheckout, PaymentStatus
 
 logger = logging.getLogger("ft.billing")
@@ -81,7 +89,7 @@ def run_checkout(attempt_id):
     except GatewayDeclined:
         # Declined is only a valid create result. Verify exceptions are unknown.
         code = "checkout_declined" if initializing else "verification_unavailable"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - provider exceptions must not expose response data
         code = "provider_unavailable"
         review = bool(initializing and gateway and not gateway.start_is_idempotent)
         logger.warning("billing.gateway_error", extra={"attempt_id": str(attempt_id), "error_type": type(exc).__name__})
@@ -121,7 +129,7 @@ def run_checkout(attempt_id):
         try:
             services.fulfill_order(order.pk)
             PaymentCheckout.objects.filter(pk=attempt_id, lease_token__isnull=True).update(next_check_at=None, last_code="fulfilled")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - paid order remains pending for recovery
             logger.error("billing.delivery_pending", extra={"order_id": str(order.pk), "error_type": type(exc).__name__})
 
 
@@ -140,7 +148,7 @@ def schedule_check(order):
     try:
         from .tasks import process_payment
         process_payment.delay(str(row.pk))
-    except Exception:
+    except Exception:  # noqa: BLE001 - broker failures are recovered by beat
         # The durable next_check_at is picked up by beat after broker recovery.
         logger.warning("billing.check_queued_for_recovery", extra={"attempt_id": str(row.pk)})
 
@@ -156,13 +164,13 @@ def reconcile_payments(limit=100):
     for attempt_id in ids:
         try:
             run_checkout(attempt_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate each provider retry
             logger.error("billing.recovery_failed", extra={"attempt_id": str(attempt_id), "error_type": type(exc).__name__})
     # Includes paid legacy orders and delivery failures unrelated to checkouts.
     for order_id in Order.objects.filter(status=OrderStatus.PAID).values_list("pk", flat=True)[:limit]:
         try:
             services.fulfill_order(order_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate delivery failures by order
             logger.error("billing.delivery_pending", extra={"order_id": str(order_id), "error_type": type(exc).__name__})
     return len(ids)
 
