@@ -13,7 +13,8 @@ from apps.game import services as game
 from apps.game.models import GameSession, Prompt
 from apps.matchmaking import services
 from apps.matchmaking.models import MatchMode, MatchTicket
-from apps.users.models import Block, User
+from apps.users import social
+from apps.users.models import Block, Friendship, User
 
 
 @override_settings(AI_PLAYERS_ENABLED=False)
@@ -64,7 +65,7 @@ class DaringTests(TestCase):
         User.objects.filter(pk=self.b.pk).update(gender="M")
         self.assertIsNone(services._commit_group(pair))
 
-    def test_owner_can_start_without_friendship_only_in_daring_match(self):
+    def test_daring_requires_accepted_friendship_even_for_owner(self):
         pair = [services.enqueue(player, "deep") for player in (self.a, self.b)]
         room = services._commit_group(pair)
         self.assertTrue(chat.get_or_create_direct(self.a, self.b).is_daring)
@@ -75,6 +76,10 @@ class DaringTests(TestCase):
         self.client.force_authenticate(self.b)
         self.assertEqual(self.client.post(url, data).status_code, 403)
         self.client.force_authenticate(self.a)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        Friendship.objects.create(from_user=self.a, to_user=self.b, status="PENDING")
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        social.accept_request(self.b, self.a.pk)
         Prompt.objects.create(text="private", category="FUNNY", type="TRUTH", review_status="APPROVED", is_active=True)
         self.assertEqual(self.client.post(url, data).status_code, 409)
         bold = Prompt.objects.create(text="bold", category="BOLD", type="TRUTH", review_status="APPROVED", is_active=True)
@@ -82,12 +87,17 @@ class DaringTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["turn"]["prompt"]["id"], bold.pk)
         game.end_game(GameSession.objects.get(), "restarted")
+        with patch("apps.users.social.broadcast.to_users") as notify, self.captureOnCommitCallbacks(execute=True):
+            social.remove(self.b, self.a.pk)
+        notify.assert_called_once_with([self.b.pk, self.a.pk], "friend.removed", {})
+        self.assertEqual(self.client.post(url, data).status_code, 403)
         normal = chat.get_or_create_pair(self.a, self.b, room=True)
         self.assertEqual(normal.pk, room.pk)
         self.assertFalse(normal.is_daring)
         self.assertEqual(self.client.post(url, data).status_code, 403)
 
     def test_recheck_before_play(self):
+        Friendship.objects.create(from_user=self.b, to_user=self.a, status="ACCEPTED")
         room = services._commit_group([services.enqueue(player, "deep") for player in (self.a, self.b)])
         url = f"/api/conversations/{room.pk}/game/"
         data = {"play_mode": "DEEP_TALK"}

@@ -229,6 +229,8 @@ def remove(user: User, other_id: int) -> None:
     # The DIRECT conversation is deliberately left alone: the messages belong
     # to both people, and unfriending should not delete someone else's history.
     row.delete()
+    if row.status == FriendshipStatus.ACCEPTED:
+        transaction.on_commit(lambda: broadcast.to_users([user.pk, other_id], "friend.removed", {}))
     logger.info(
         "social.removed",
         extra={"event": "social.removed", "user_id": user.pk, "target": other_id},

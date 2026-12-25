@@ -378,8 +378,8 @@ def start_game(
         if not InventoryGrant.objects.filter(user=user, item_id=prompt_pack_id, snapshot__kind="PACK").exists():
             raise DomainError("pack_not_owned", "این بستهٔ سؤال در مجموعهٔ تو نیست.", 403)
     if play_mode == "DEEP_TALK":
-        if not friends and not conversation.is_daring:
-            raise DomainError("friends_only", "گفت‌وگوی عمیق فقط در چت دونفره با دوستت فعال است.", 403)
+        if not friends:
+            raise DomainError("friends_only", "بازی جسورانه فقط در چت دونفره با دوستت فعال است.", 403)
         players = list(User.objects.filter(pk__in=chat_services.participant_user_ids(conversation.pk)))
         if not _can_play_deep(conversation, players):
             raise DomainError("deep_not_allowed", "امکان شروع این بازی با این بازیکن وجود ندارد.", 403)
@@ -439,8 +439,7 @@ def start_game(
 
     announcement = "بازی شروع شد!"
     if play_mode == "DEEP_TALK":
-        title = "بازی جسورانه" if conversation.is_daring else "گفت‌وگوی عمیق"
-        announcement = f"{title} شروع شد. هر سؤالی رو که دوست نداشتی، رد کن 😉"
+        announcement = "بازی جسورانه شروع شد. هر سؤالی رو که دوست نداشتی، رد کن 😉"
     chat_services.post_system_message(
         conversation, announcement, meta={"game": "started", "session_id": session.pk, "play_mode": play_mode}
     )
@@ -475,7 +474,7 @@ def choose(user: User, turn_id: int, choice: str) -> Turn:
         raise DomainError("bad_choice", "انتخاب نامعتبر است.")
 
     if turn.session.play_mode == "DEEP_TALK" and choice != PromptType.TRUTH:
-        raise DomainError("bad_choice", "در گفت‌وگوی عمیق فقط سؤال مطرح می‌شود.")
+        raise DomainError("bad_choice", "در بازی جسورانه فقط سؤال مطرح می‌شود.")
     _assign_prompt(turn, choice)
     transaction.on_commit(lambda: _publish(turn.session, turn))
     return turn

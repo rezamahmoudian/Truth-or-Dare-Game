@@ -32,10 +32,10 @@ export const useSocial = create<SocialStore>((set, get) => ({
     wired = true;
 
     socket.onEvent((type) => {
-      // Both events change what the friends tab and every profile button
+      // Friendship events change what the friends tab and every profile button
       // should show, so the lists are simply refetched rather than patched —
       // they are small, and a wrong button here is worse than a round trip.
-      if (type === "friend.request" || type === "friend.accepted") {
+      if (type === "friend.request" || type === "friend.accepted" || type === "friend.removed") {
         void get().load();
       }
     });

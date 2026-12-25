@@ -805,13 +805,14 @@ input, textarea, select { accent-color: var(--color-brand); }
 .game-mode-options > .game-mode-deep { background: linear-gradient(125deg, #63304545, #45274370); border-color: #e77da043; }
 .game-mode-options > .game-mode-deep[aria-pressed="true"] { background: linear-gradient(125deg, #7d3655, #522c66); border-color: #f095ba; box-shadow: 0 5px 25px #e06b9e15; }
 .game-mode-icon { display: grid; place-items: center; width: 44px; height: 48px; flex-shrink: 0; font-size: 29px; }
-.game-mode-options strong, .game-mode-options small, .game-mode-options em { display: block; }
+.game-mode-options strong, .game-mode-options small { display: block; }
 .game-mode-options strong { font-size: 15px; font-weight: 800; }
 .game-mode-options small { margin-top: 3px; font-size: 11px; color: #c6afcf; }
-.game-mode-options em { font-style: normal; color: #f2a6c3; font-size: 10px; margin-bottom: 4px; }
+.game-mode-options > .game-mode-deep:disabled { cursor: not-allowed; background: #292332; border-color: #463a52; color: #bdb4c7; }
+.game-mode-deep:disabled .game-mode-icon { filter: grayscale(1); opacity: .6; }
+.game-mode-deep:disabled small { color: #bdb4c7; line-height: 1.8; }
 .game-mode-options i { margin-inline-start: auto; color: #cfa3eb; font-size: 15px; font-style: normal; }
-.deep-friends-hint, .deep-mode-description { font-size: 12px; color: #c4a6ca; line-height: 2; }
-.deep-mode-description { margin-top: 15px; padding: 12px; background: #e990bf08; border-radius: 13px; color: #e8b8d2; }
+.deep-mode-description { font-size: 12px; line-height: 2; margin-top: 15px; padding: 12px; background: #e990bf08; border-radius: 13px; color: #e8b8d2; }
 .game-restart-confirm { display: flex; gap: 9px; align-items: center; min-height: 48px; margin-top: 15px; font-size: 12px; color: #d2bfdc; cursor: pointer; }
 .game-restart-confirm input { width: 18px; height: 18px; flex-shrink: 0; }
 .game-launch-submit { min-height: 48px; width: 100%; margin-top: 18px; border-radius: 14px; padding: 8px 12px; background: linear-gradient(130deg, #ac70df, #8148bd); font-size: 14px; font-weight: 800; color: white; }

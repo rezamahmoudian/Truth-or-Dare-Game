@@ -758,7 +758,7 @@ def _commit_group(group: list[MatchTicket]) -> Conversation | None:
     names = "، ".join(t.user.display_name or t.user.username for t in group)
     chat_services.post_system_message(
         conversation,
-        f"{names} وارد بازی جسورانه شدند. هر وقت آماده بودید، میزبان از دکمهٔ «بازی» شروع کنه."
+        f"{names} وارد روم جسورانه شدند. بعد از قبول درخواست دوستی، هر دو می‌تونید از دکمهٔ «بازی» شروع کنید."
         if mode.is_daring else f"{names} به هم وصل شدند. اول سلام کنید — هر وقت آماده بودید بازی را شروع کنید.",
     )
 

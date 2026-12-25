@@ -806,7 +806,7 @@ class AIPlayerTests(TestCase):
         matchmaking.cancel(self.human)
         self.assertIsNone(self.fallback_ticket().ai_fallback_at)
 
-    def test_daring_fallback_requires_matching_persona_and_can_start(self):
+    def test_daring_fallback_requires_matching_persona_and_respects_friendship(self):
         mode = MatchMode.objects.create(key="daring", title="جسورانه", is_daring=True, allow_ai_fallback=True)
         self.human.gender = "F"
         self.human.save()
@@ -822,8 +822,9 @@ class AIPlayerTests(TestCase):
         ticket.refresh_from_db()
         self.assertTrue(ticket.conversation.is_daring)
         Prompt.objects.create(text="test bold", type="TRUTH", category="BOLD", review_status="APPROVED", is_active=True)
-        session = game.start_game(self.human, ticket.conversation, play_mode="DEEP_TALK")
-        self.assertEqual(session.category, "BOLD")
+        with self.assertRaises(DomainError) as error:
+            game.start_game(self.human, ticket.conversation, play_mode="DEEP_TALK")
+        self.assertEqual(error.exception.code, "friends_only")
 
     def test_fallback_threshold_is_two_minutes_and_persisted_on_reconnect(self):
         ticket = self.fallback_ticket()
