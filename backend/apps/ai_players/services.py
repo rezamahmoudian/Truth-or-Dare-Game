@@ -210,30 +210,38 @@ def recover_silent_confirmations():
 
 def _discussion(state, turn, messages, context):
     """Scope follow-ups to the submitted answer and this turn's subsequent chat."""
+    mine = turn.player_id == state.persona.user_id
     rows = list(messages.filter(
         id__gte=turn.answer_message_id, sender_id__in=[state.human_id, state.persona.user_id],
     ).order_by("id").only("id", "sender_id", "body", "created_at", "attachment", "attachment_info"))
     if not rows or rows[0].pk != turn.answer_message_id:
         # A deleted answer must never be sent to a provider.
-        return "advance"
+        return "wait" if mine else "advance"
     if rows[-1].sender_id == state.persona.user_id:
         return "wait"
 
-    follow_ups = [i for i, row in enumerate(rows) if row.sender_id == state.persona.user_id]
-    pending_start = follow_ups[-1] + 1 if follow_ups else 0
-    remaining = max(0, MAX_FOLLOW_UPS - len(follow_ups))
+    replies = [i for i, row in enumerate(rows) if row.sender_id == state.persona.user_id]
+    pending_start = replies[-1] + 1 if replies else 0
+    # Always keep the original answer and the entire unanswered burst.
+    history_start = max(1, pending_start - max(1, min(settings.AI_HISTORY_MESSAGES, 40)))
     context["turn"].update(choice=turn.choice, answer=rows[0].body)
     context.update(
-        allowed_actions=["chat", "confirm"] if remaining else ["confirm"],
-        follow_ups_remaining=remaining,
         history=[{"speaker": "player" if row.sender_id == state.human_id else "self", "text": row.body}
-                 for row in rows[1:pending_start]],
+                 for row in rows[history_start:pending_start]],
         pending_user_messages=[
             {"text": row.body, "attachment": row.attachment_info.get("kind") if row.attachment else None}
             for row in rows[pending_start:]
         ],
         batch_ready_at=(rows[-1].created_at + timedelta(seconds=max(0, settings.AI_MESSAGE_BATCH_SECONDS))).isoformat(),
     )
+    if mine:
+        # A reply to our own answer is ordinary chat. Only the human can
+        # confirm this turn, even after several follow-up questions.
+        context["allowed_actions"] = ["chat"]
+        return "chat"
+    remaining = max(0, MAX_FOLLOW_UPS - len(replies))
+    context["allowed_actions"] = ["chat", "confirm"] if remaining else ["confirm"]
+    context["follow_ups_remaining"] = remaining
     return "confirm"
 
 
@@ -254,7 +262,7 @@ def snapshot(state):
             "turn": {"state": turn.status, "mine": mine, "player": "ai" if mine else "human",
                      "prompt": turn.prompt.text if turn.prompt_id else None} if turn else None,
         }
-        if turn and turn.player_id == state.human_id and turn.status == TurnStatus.CONFIRMING and turn.answer_message_id:
+        if turn and turn.status == TurnStatus.CONFIRMING and turn.answer_message_id:
             action = _discussion(state, turn, messages, context)
         return action, signature, context
     action = "chat"

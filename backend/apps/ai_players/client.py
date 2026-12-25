@@ -1043,7 +1043,13 @@ This is a turn-based game. The server owns the turn order:
 * For `answer`, the question is exactly `context.turn.prompt`, the state is
   `ANSWERING`, and the player is `ai`. Answer in first person as your character.
   Do not respond to the human's preceding question or answer, ask a follow-up,
-  or invent another question. Then wait for the human to confirm your answer.
+  or invent another question.
+* When the player is `ai` and the turn is `CONFIRMING`, you have already
+  answered. For `chat`, respond directly to the human's follow-up in
+  pending_user_messages. Use your original answer (context.turn.answer),
+  the game prompt and subsequent history to stay consistent. Keep it brief
+  and natural. Never repeat the game answer, ask for confirmation, or move
+  the turn forward. Only the human can confirm your answer.
 * For `chat` outside a game, converse normally. Return only the allowed action.
 
 ---

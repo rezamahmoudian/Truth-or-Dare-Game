@@ -446,14 +446,55 @@ class AIPlayerTests(TestCase):
         ai_turn.refresh_from_db()
         self.assertEqual(ai_turn.status, TurnStatus.CONFIRMING)
         self.assertEqual(ai_turn.answer_message.sender_id, self.persona.user_id)
-        with self.captureOnCommitCallbacks(execute=True):
-            chat.post_message(conversation=state.conversation, sender=self.human, body="جالبه")
         self.run_reply(state).assert_not_called()
+        for text in ["جالبه", "اونجا چی کار کردی؟", "تنها بودی؟"]:
+            self.follow_up(state, text)
+        with patch("apps.ai_players.services.schedule_silence_continuation") as schedule:
+            reply = self.run_reply(state, decision="chat", text="با دوستم رفتیم بازار")
+            schedule.assert_not_called()
+        reply.assert_called_once()
+        _, context, action = reply.call_args.args
+        self.assertEqual(action, "chat")
+        self.assertEqual(context["allowed_actions"], ["chat"])
+        self.assertEqual(context["turn"]["prompt"], ai_turn.prompt.text)
+        self.assertEqual(context["turn"]["answer"], ai_turn.answer_message.body)
+        self.assertEqual(context["history"], [])
+        self.assertEqual([m["text"] for m in context["pending_user_messages"]],
+                         ["جالبه", "اونجا چی کار کردی؟", "تنها بودی؟"])
+        self.assertIsNone(state.discussion_due_at)
+        self.assertEqual(services.snapshot(state)[0], "wait")
+        self.follow_up(state, "چی خریدی؟")
+        followup = self.run_reply(state, decision="chat", text="یه شال")
+        context = followup.call_args.args[1]
+        self.assertEqual(context["history"][-1], {"speaker": "self", "text": "با دوستم رفتیم بازار"})
+        self.assertEqual([m["text"] for m in context["pending_user_messages"]], ["چی خریدی؟"])
         self.assertEqual(game.current_turn(session).pk, ai_turn.pk)
-        self.assertEqual(Message.objects.filter(sender=self.persona.user).count(), 1)
+        self.assertFalse(ai_turn.confirmations.exists())
+        self.assertEqual(Message.objects.filter(sender=self.persona.user, type="GAME_ANSWER").count(), 1)
+        self.assertEqual(Message.objects.filter(sender=self.persona.user, type="TEXT").count(), 2)
         with self.captureOnCommitCallbacks(execute=True):
             game.confirm(self.human, ai_turn.pk)
         self.assertEqual(game.current_turn(session).player_id, self.human.pk)
+
+    def test_manual_confirmation_discards_draft_followup_to_ai_answer(self):
+        state = self.matched()
+        Prompt.objects.create(type="TRUTH", text="کجا سفر کردی؟", review_status="APPROVED")
+        with patch("apps.game.services.random.shuffle", side_effect=lambda ids: ids.sort(reverse=True)), self.captureOnCommitCallbacks(execute=True):
+            session = game.start_game(self.human, state.conversation)
+        self.run_reply(state)
+        self.run_reply(state, decision="answer", text="شیراز")
+        turn = game.current_turn(session)
+        self.follow_up(state, "چه فصلی رفتی؟")
+        draft = self.prepare_delayed_reply(state)
+        with self.captureOnCommitCallbacks(execute=True):
+            game.confirm(self.human, turn.pk)
+        with patch("django.utils.timezone.now", return_value=draft.deliver_at):
+            tasks.deliver(str(draft.pk))
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, "STALE")
+        self.run_reply(state).assert_not_called()
+        self.assertEqual(game.current_turn(session).player_id, self.human.pk)
+        self.assertFalse(Message.objects.filter(sender=self.persona.user, type="TEXT").exists())
 
     def answered_turn(self):
         state = self.matched()
