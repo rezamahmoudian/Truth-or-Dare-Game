@@ -65,8 +65,14 @@ class AIPlayerTests(TestCase):
     def reply(persona, context, action):
         return {"action": action, "text": "من در داستان بازی موسیقی را دوست دارم.", "choice": "TRUTH"}, {"input_tokens": 100, "output_tokens": 30}
 
-    def run_reply(self, state):
-        with patch("apps.ai_players.tasks.reply_delay_seconds", return_value=0), patch("apps.ai_players.client.generate", side_effect=self.reply) as generate, self.captureOnCommitCallbacks(execute=True):
+    def run_reply(self, state, *, decision=None, text=""):
+        def generate_reply(persona, context, action):
+            if decision:
+                self.assertIn(decision, context["allowed_actions"])
+                return {"action": decision, "text": text, "choice": "TRUTH"}, {}
+            return self.reply(persona, context, action)
+
+        with patch("apps.ai_players.tasks.reply_delay_seconds", return_value=0), patch("apps.ai_players.client.generate", side_effect=generate_reply) as generate, self.captureOnCommitCallbacks(execute=True):
             tasks.respond(str(state.pk))
             for request in AIRequest.objects.filter(conversation=state, status="READY"):
                 tasks.deliver(str(request.pk))
@@ -395,7 +401,7 @@ class AIPlayerTests(TestCase):
         self.assertEqual(game.current_turn(session).player_id, self.human.pk)
         self.assertFalse(Message.objects.filter(sender=self.persona.user).exists())
 
-    def test_human_first_game_only_calls_provider_for_personas_own_question(self):
+    def test_review_precedes_confirmation_and_ai_only_answers_its_own_question(self):
         state = self.matched()
         Prompt.objects.create(type="DARE", text="یه شوخی تعریف کن", review_status="APPROVED")
         Prompt.objects.create(type="TRUTH", text="آخرین سفرت کجا بود؟", review_status="APPROVED")
@@ -414,7 +420,12 @@ class AIPlayerTests(TestCase):
             answer, _ = chat.post_message(conversation=state.conversation, sender=self.human, body="شوخی من")
         human_turn.refresh_from_db()
         self.assertEqual(human_turn.answer_message_id, answer.pk)
-        self.run_reply(state).assert_not_called()  # confirm
+        review = self.run_reply(state, decision="confirm")
+        review.assert_called_once()
+        context = review.call_args.args[1]
+        self.assertEqual(context["turn"]["answer"], "شوخی من")
+        self.assertEqual(context["turn"]["choice"], "DARE")
+        self.assertEqual(context["allowed_actions"], ["chat", "confirm"])
         human_turn.refresh_from_db()
         self.assertEqual(human_turn.status, TurnStatus.DONE)
 
@@ -443,6 +454,146 @@ class AIPlayerTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             game.confirm(self.human, ai_turn.pk)
         self.assertEqual(game.current_turn(session).player_id, self.human.pk)
+
+    def answered_turn(self):
+        state = self.matched()
+        Prompt.objects.create(type="TRUTH", text="چه خاطره‌ای داری؟", review_status="APPROVED")
+        with patch("apps.game.services.random.shuffle", side_effect=lambda ids: ids.sort()), self.captureOnCommitCallbacks(execute=True):
+            session = game.start_game(self.human, state.conversation)
+            turn = game.current_turn(session)
+            game.choose(self.human, turn.pk, "TRUTH")
+            game.answer(self.human, turn.pk, "بعد از چند سال برگشتم شهرم")
+        state.refresh_from_db()
+        turn.refresh_from_db()
+        return state, turn
+
+    def follow_up(self, state, body):
+        with self.captureOnCommitCallbacks(execute=True):
+            chat.post_message(conversation=state.conversation, sender=self.human, body=body)
+        state.refresh_from_db()
+
+    def test_discussion_waits_for_player_then_closes_without_forcing_second_question(self):
+        state, turn = self.answered_turn()
+        self.follow_up(state, "رفتم خونهٔ بابابزرگم")
+        review = self.run_reply(state, decision="chat", text="چی بیشتر از همه عوض شده بود؟")
+        context = review.call_args.args[1]
+        self.assertEqual(context["turn"]["prompt"], turn.prompt.text)
+        self.assertEqual(context["turn"]["player"], "human")
+        self.assertEqual(context["turn"]["answer"], turn.answer_message.body)
+        self.assertEqual([m["text"] for m in context["pending_user_messages"]],
+                         [turn.answer_message.body, "رفتم خونهٔ بابابزرگم"])
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, TurnStatus.CONFIRMING)
+        self.assertFalse(turn.confirmations.exists())
+        self.assertEqual(services.snapshot(state)[0], "wait")
+        self.run_reply(state).assert_not_called()
+        first_revision = state.revision
+        self.follow_up(state, "باغچه‌اش دیگه نبود")
+        tasks.continue_after_silence(str(state.pk), first_revision)
+        decision = self.run_reply(state, decision="confirm", text="چه حیف که باغچه نَموند")
+        context = decision.call_args.args[1]
+        self.assertEqual(context["history"][-1]["text"], "چی بیشتر از همه عوض شده بود؟")
+        self.assertEqual([m["text"] for m in context["pending_user_messages"]], ["باغچه‌اش دیگه نبود"])
+        self.assertEqual(context["follow_ups_remaining"], 1)
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, TurnStatus.DONE)
+        self.assertEqual(game.current_turn(turn.session).player_id, state.persona.user_id)
+        self.assertEqual(Message.objects.filter(sender=state.persona.user).count(), 2)
+        self.assertIsNone(state.discussion_due_at)
+
+    def test_two_follow_ups_force_closure_before_ai_turn(self):
+        state, turn = self.answered_turn()
+        for i in range(2):
+            self.run_reply(state, decision="chat", text=f"پیگیری {i}")
+            self.follow_up(state, f"ادامه {i}")
+        review = self.run_reply(state, decision="confirm")
+        context = review.call_args.args[1]
+        self.assertEqual(context["allowed_actions"], ["confirm"])
+        self.assertEqual(context["follow_ups_remaining"], 0)
+        with self.assertRaises(client.ProviderError):
+            client._validate_reply({"action": "chat", "text": "بازم؟", "choice": "TRUTH"}, context["allowed_actions"])
+        self.assertEqual(Message.objects.filter(sender=state.persona.user).count(), 2)
+        self.assertEqual(game.current_turn(turn.session).player_id, state.persona.user_id)
+
+    @override_settings(AI_CONFIRMING_CHAT_TIMEOUT_SECONDS=60)
+    def test_silence_deadline_is_durable_and_only_confirms_once(self):
+        state, turn = self.answered_turn()
+        with patch("apps.ai_players.services.schedule_silence_continuation") as schedule:
+            self.run_reply(state, decision="chat", text="چه حسی داشتی؟")
+            schedule.assert_called_once_with(state.pk, state.revision, state.discussion_due_at)
+            tasks.continue_after_silence(str(state.pk), state.revision)
+            self.assertEqual(game.current_turn(turn.session).pk, turn.pk)
+            schedule.reset_mock()
+            with patch("django.utils.timezone.now", return_value=state.discussion_due_at):
+                services.recover_silent_confirmations()
+                schedule.assert_called_once_with(state.pk, state.revision, state.discussion_due_at)
+                for _ in range(2):
+                    tasks.continue_after_silence(str(state.pk), state.revision)
+        self.assertEqual(turn.confirmations.count(), 1)
+        self.assertEqual(turn.session.turns.count(), 2)
+        self.assertEqual(game.current_turn(turn.session).player_id, state.persona.user_id)
+
+    @override_settings(AI_CONFIRMING_CHAT_TIMEOUT_SECONDS=0)
+    def test_disabled_silence_and_delayed_confirmation_replaced_by_new_detail(self):
+        state, turn = self.answered_turn()
+        draft = self.prepare_delayed_reply(state)
+        self.follow_up(state, "یه چیز دیگه هم بود")
+        with patch("django.utils.timezone.now", return_value=draft.deliver_at):
+            tasks.deliver(str(draft.pk))
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, "STALE")
+        self.assertFalse(turn.confirmations.exists())
+        self.run_reply(state, decision="chat", text="چی شده بود؟")
+        self.assertIsNone(state.discussion_due_at)
+        self.assertEqual(game.current_turn(turn.session).pk, turn.pk)
+
+    @override_settings(AI_MESSAGE_BATCH_SECONDS=1.5)
+    def test_review_waits_for_message_burst_and_confirmation_delivery(self):
+        state, turn = self.answered_turn()
+        self.follow_up(state, "بذار کامل بگم")
+        last = Message.objects.filter(conversation_id=state.pk).last()
+        ready = last.created_at + timedelta(seconds=1.5)
+        with patch("django.utils.timezone.now", return_value=ready - timedelta(milliseconds=1)):
+            self.run_reply(state).assert_not_called()
+        with patch("django.utils.timezone.now", return_value=ready):
+            request = self.prepare_delayed_reply(state)
+            tasks.deliver(str(request.pk))
+        self.assertFalse(turn.confirmations.exists())
+        with patch("django.utils.timezone.now", return_value=request.deliver_at):
+            tasks.deliver(str(request.pk))
+        self.assertEqual(turn.confirmations.count(), 1)
+
+    def test_pending_review_does_not_transition_a_replaced_turn(self):
+        state, turn = self.answered_turn()
+        request = self.prepare_delayed_reply(state)
+        with self.captureOnCommitCallbacks(execute=True):
+            game.force_next(self.human, turn.pk)
+        with patch("django.utils.timezone.now", return_value=request.deliver_at):
+            tasks.deliver(str(request.pk))
+        request.refresh_from_db()
+        self.assertEqual(request.status, "STALE")
+        self.assertFalse(turn.confirmations.exists())
+        self.assertEqual(turn.session.turns.count(), 2)
+
+    def test_deleted_answer_is_not_sent_to_model(self):
+        state, turn = self.answered_turn()
+        Message.objects.filter(pk=turn.answer_message_id).update(is_deleted=True)
+        self.run_reply(state).assert_not_called()
+        self.assertEqual(game.current_turn(turn.session).player_id, state.persona.user_id)
+
+    def test_review_failure_only_releases_unchanged_turn(self):
+        state, turn = self.answered_turn()
+
+        def late_failure(*args):
+            self.follow_up(state, "صبر کن")
+            raise client.ProviderError("refusal")
+
+        with patch("apps.ai_players.client.generate", side_effect=late_failure):
+            tasks.respond(str(state.pk))
+        self.assertFalse(turn.confirmations.exists())
+        with patch("apps.ai_players.client.generate", side_effect=client.ProviderError("refusal")):
+            tasks.respond(str(state.pk))
+        self.assertEqual(game.current_turn(turn.session).player_id, state.persona.user_id)
 
     def test_context_is_scoped_and_excludes_deleted_text(self):
         state = self.matched()
@@ -919,7 +1070,7 @@ class AIPlayerTests(TestCase):
         with patch("apps.game.services.random.shuffle", side_effect=lambda ids: ids.sort(reverse=True)):
             session = game.start_game(self.human, state.conversation)
         turn = game.current_turn(session)
-        tasks._apply(state, {"action": "choose", "choice": "DARE"}, (turn.pk,), uuid.uuid4())
+        tasks._apply(state, {"action": "choose", "choice": "DARE"}, (turn.pk,), uuid.uuid4(), {})
         turn.refresh_from_db()
         self.assertEqual(turn.prompt.type, "TRUTH")
 

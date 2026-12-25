@@ -130,6 +130,7 @@ class AIConversation(models.Model):
     lease = models.UUIDField(null=True, blank=True)
     lease_until = models.DateTimeField(null=True, blank=True)
     retry_at = models.DateTimeField(null=True, blank=True)
+    discussion_due_at = models.DateTimeField(null=True, blank=True, db_index=True)
     failures = models.PositiveSmallIntegerField(default=0)
     last_error = models.CharField(max_length=64, blank=True)
 

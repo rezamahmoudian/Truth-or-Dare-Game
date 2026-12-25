@@ -14,7 +14,6 @@ from apps.chat.models import (
     ConversationStatus,
     ConversationType,
     Message,
-    MessageType,
     Participant,
 )
 from apps.core.errors import DomainError
@@ -25,6 +24,8 @@ from apps.game.models import TurnStatus
 from .models import AIConversation, AIEncounter, AISettings, DailyUsage, Persona
 
 logger = logging.getLogger("ft.ai")
+
+MAX_FOLLOW_UPS = 2
 
 
 def available():
@@ -160,7 +161,7 @@ def expire_session(conversation_id):
 
 def notify(conversation_id):
     """Persist before queueing, including while the provider is disabled."""
-    if AIConversation.objects.filter(pk=conversation_id).update(revision=F("revision") + 1):
+    if AIConversation.objects.filter(pk=conversation_id).update(revision=F("revision") + 1, discussion_due_at=None):
         transaction.on_commit(lambda: dispatch(conversation_id))
 
 
@@ -188,51 +189,52 @@ def schedule_delivery(request_id, deliver_at):
         logger.warning("ai.delivery_queue_unavailable")
 
 
-def schedule_silence_continuation(conversation_id, revision, message_id):
-    """Move a confirming turn on if the player stays silent after AI chat."""
-    timeout = max(0, int(getattr(settings, "AI_CONFIRMING_CHAT_TIMEOUT_SECONDS", 180)))
-    if timeout <= 0:
-        return
+def schedule_silence_continuation(conversation_id, revision, due_at):
     from .tasks import continue_after_silence
     try:
-        continue_after_silence.apply_async(
-            args=[str(conversation_id), int(revision), int(message_id)],
-            countdown=timeout,
-        )
+        continue_after_silence.apply_async(args=[str(conversation_id), revision], eta=due_at)
     except (OperationalError, OSError):
-        # recover_pending() also looks for overdue silent turns, so a broker
-        # interruption does not permanently strand the game.
         logger.warning("ai.silence_queue_unavailable")
 
 
 def recover_silent_confirmations():
-    """Enqueue overdue silence continuations missed by the broker."""
-    timeout = max(0, int(getattr(settings, "AI_CONFIRMING_CHAT_TIMEOUT_SECONDS", 180)))
-    if timeout <= 0:
-        return
+    # Only scan due deadlines. A lost broker job should not require polling
+    # every running game, or waiting the full silence period a second time.
     now = timezone.now()
-    cutoff = now - timedelta(seconds=timeout)
-    states = AIConversation.objects.filter(
-        expires_at__gt=now, conversation__status=ConversationStatus.ACTIVE,
-    ).select_related("persona__user", "human")[:100]
-    for state in states:
-        session = game.active_session(state.pk)
-        turn = game.current_turn(session) if session else None
-        if not turn or turn.status != TurnStatus.CONFIRMING or turn.player_id != state.human_id:
-            continue
-        message = (Message.objects.filter(
-            conversation_id=state.pk, id__gt=turn.answer_message_id or 0,
-            sender_id=state.persona.user_id, type=MessageType.TEXT,
-            is_deleted=False, created_at__lte=cutoff,
-        ).order_by("-id").first())
-        if not message:
-            continue
-        if Message.objects.filter(
-            conversation_id=state.pk, sender_id=state.human_id,
-            id__gt=message.id, is_deleted=False,
-        ).exists():
-            continue
-        schedule_silence_continuation(state.pk, state.revision, message.pk)
+    due = AIConversation.objects.filter(
+        discussion_due_at__lte=now, expires_at__gt=now, conversation__status=ConversationStatus.ACTIVE,
+    ).order_by("discussion_due_at").values_list("pk", "revision", "discussion_due_at")[:100]
+    for conversation_id, revision, due_at in due:
+        schedule_silence_continuation(conversation_id, revision, due_at)
+
+
+def _discussion(state, turn, messages, context):
+    """Scope follow-ups to the submitted answer and this turn's subsequent chat."""
+    rows = list(messages.filter(
+        id__gte=turn.answer_message_id, sender_id__in=[state.human_id, state.persona.user_id],
+    ).order_by("id").only("id", "sender_id", "body", "created_at", "attachment", "attachment_info"))
+    if not rows or rows[0].pk != turn.answer_message_id:
+        # A deleted answer must never be sent to a provider.
+        return "advance"
+    if rows[-1].sender_id == state.persona.user_id:
+        return "wait"
+
+    follow_ups = [i for i, row in enumerate(rows) if row.sender_id == state.persona.user_id]
+    pending_start = follow_ups[-1] + 1 if follow_ups else 0
+    remaining = max(0, MAX_FOLLOW_UPS - len(follow_ups))
+    context["turn"].update(choice=turn.choice, answer=rows[0].body)
+    context.update(
+        allowed_actions=["chat", "confirm"] if remaining else ["confirm"],
+        follow_ups_remaining=remaining,
+        history=[{"speaker": "player" if row.sender_id == state.human_id else "self", "text": row.body}
+                 for row in rows[1:pending_start]],
+        pending_user_messages=[
+            {"text": row.body, "attachment": row.attachment_info.get("kind") if row.attachment else None}
+            for row in rows[pending_start:]
+        ],
+        batch_ready_at=(rows[-1].created_at + timedelta(seconds=max(0, settings.AI_MESSAGE_BATCH_SECONDS))).isoformat(),
+    )
+    return "confirm"
 
 
 def snapshot(state):
@@ -246,16 +248,15 @@ def snapshot(state):
         action = "wait"
         if mine:
             action = {TurnStatus.CHOOSING: "choose", TurnStatus.ANSWERING: "answer"}.get(turn.status, "wait")
-        elif turn and turn.player_id == state.human_id and turn.status == TurnStatus.CONFIRMING and turn.answer_message_id:
-            action = "confirm"
-        # During play the model answers the current prompt only. Prior human
-        # answers are not outstanding chat messages addressed to the persona.
-        return action, signature, {
+        context = {
             "allowed_actions": [] if action == "wait" else [action],
             "latest_message_id": latest_id,
             "turn": {"state": turn.status, "mine": mine, "player": "ai" if mine else "human",
                      "prompt": turn.prompt.text if turn.prompt_id else None} if turn else None,
         }
+        if turn and turn.player_id == state.human_id and turn.status == TurnStatus.CONFIRMING and turn.answer_message_id:
+            action = _discussion(state, turn, messages, context)
+        return action, signature, context
     action = "chat"
     latest = messages.filter(sender__isnull=False).order_by("-id").first()
     last_reply_id = (messages.filter(sender_id=state.persona.user_id)

@@ -71,13 +71,13 @@ def respond(conversation_id):
             state.save(update_fields=["handled_revision"])
             return
         action, signature, context = services.snapshot(state)
-        if action in ("wait", "choose", "confirm"):
+        if action in ("wait", "choose", "advance"):
             # The room lock makes the inspected turn and its transition atomic.
             # Game services notify the next revision only after commit.
             try:
                 if action == "choose":
                     _choose_truth(state, signature[0])
-                elif action == "confirm":
+                elif action == "advance":
                     game.confirm(state.persona.user, signature[0])
             except DomainError as exc:
                 state.last_error = exc.code
@@ -97,6 +97,8 @@ def respond(conversation_id):
             with transaction.atomic():
                 services.reserve_usage(state.human_id)
         except DomainError:
+            if action == "confirm":
+                game.confirm(state.persona.user, signature[0])
             state.handled_revision = state.revision
             state.last_error = "daily_limit"
             state.save(update_fields=["handled_revision", "last_error"])
@@ -115,12 +117,13 @@ def respond(conversation_id):
         from .provider import configuration
         request = AIRequest.objects.create(conversation=state, revision=revision, model=configuration()["model"])
 
+    review = (signature, context["latest_message_id"]) if action == "confirm" else None
     # No database transaction/row lock is held while waiting for the provider.
     try:
         reply, usage = client.generate(persona, context, action)
     except client.ProviderError as exc:
         mark_unavailable(exc.code)
-        _failed(conversation_id, token, request.pk, revision, exc.code, exc.retryable)
+        _failed(conversation_id, token, request.pk, revision, exc.code, exc.retryable, review)
         return
 
     try:
@@ -163,7 +166,7 @@ def respond(conversation_id):
             else:
                 transaction.on_commit(lambda: services.schedule_delivery(request.pk, deliver_at))
     except DomainError as exc:
-        _failed(conversation_id, token, request.pk, revision, exc.code, False)
+        _failed(conversation_id, token, request.pk, revision, exc.code, False, review)
 
 
 def reply_delay_seconds(reply):
@@ -201,7 +204,7 @@ def deliver(request_id):
                          or context["latest_message_id"] != payload["latest_message_id"]
                          or state.persona.updated_at.isoformat() != payload["persona_version"])
                 if not stale:
-                    _apply(state, payload["reply"], signature, request.pk)
+                    _apply(state, payload["reply"], signature, request.pk, context)
                     state.handled_revision = request.revision
                     state.failures = 0
                     state.last_error = ""
@@ -214,36 +217,38 @@ def deliver(request_id):
             request.delivery_payload = {}
             request.save(update_fields=["status", "finished_at", "delivery_payload"])
     except DomainError as exc:
+        review = ((tuple(payload["signature"]), payload["latest_message_id"])
+                  if "confirm" in payload.get("allowed_actions", []) else None)
         _failed(conversation_id, uuid.UUID(payload["lease"]), request_id,
-                request.revision, exc.code, False)
+                request.revision, exc.code, False, review)
 
 
 @shared_task(ignore_result=True)
-def continue_after_silence(conversation_id, revision, message_id):
-    """Confirm an AI player's chat turn only when the human stayed silent."""
+def continue_after_silence(conversation_id, revision):
+    """Only the outstanding follow-up may release a silent human answer."""
     with transaction.atomic():
         state = _load(conversation_id)
-        if not state or state.revision != int(revision) or state.handled_revision != int(revision):
+        if (not state or state.revision != revision or state.handled_revision != revision
+                or not state.discussion_due_at or state.discussion_due_at > timezone.now()):
             return
-        # Serialize against a message being written at the same moment. Chat
-        # writes lock this conversation row before their revision notification.
         state.conversation = Conversation.objects.select_for_update().get(pk=conversation_id)
-        if not services.valid(state):
+        state.discussion_due_at = None
+        state.save(update_fields=["discussion_due_at"])
+        if not services.valid(state) or settings.AI_CONFIRMING_CHAT_TIMEOUT_SECONDS <= 0:
             return
         session = game.active_session(conversation_id)
         turn = game.current_turn(session) if session else None
-        if not turn or turn.status != TurnStatus.CONFIRMING or turn.player_id != state.human_id:
+        if (not turn or turn.status != TurnStatus.CONFIRMING or turn.player_id != state.human_id
+                or not turn.answer_message_id):
             return
-        message = Message.objects.filter(
-            pk=message_id, conversation_id=conversation_id,
-            sender_id=state.persona.user_id, type=MessageType.TEXT, is_deleted=False,
-        ).first()
-        if not message or Message.objects.filter(
-            conversation_id=conversation_id, sender_id=state.human_id,
-            id__gt=message.id, is_deleted=False,
-        ).exists():
-            return
-        game.confirm(state.persona.user, turn.pk)
+        # A human message may have committed just before its notify callback.
+        latest = Message.objects.filter(
+            conversation_id=conversation_id, id__gt=turn.answer_message_id,
+            sender__isnull=False, is_deleted=False,
+        ).order_by("-id").first()
+        if (latest and latest.sender_id == state.persona.user_id and latest.type == MessageType.TEXT
+                and latest.meta.get("turn_id") == turn.pk):
+            game.confirm(state.persona.user, turn.pk)
 
 
 def _choose_truth(state, turn_id):
@@ -260,22 +265,38 @@ def _choose_truth(state, turn_id):
         game.skip(actor, turn_id)
 
 
-def _apply(state, reply, signature, request_id):
+def _apply(state, reply, signature, request_id, context):
     actor = state.persona.user
     action = reply["action"]
     if action == "answer":
         game.answer(actor, signature[0], reply["text"])
-    elif action == "chat":
-        chat.post_message(conversation=state.conversation, sender=actor, body=reply["text"],
-                          client_id=f"ai-{request_id.hex}", meta={"ai_generated": True})
-    # Jobs queued before deterministic game transitions were introduced.
     elif action == "choose":
         _choose_truth(state, signature[0])
-    elif action == "confirm":
-        game.confirm(actor, signature[0])
+    elif action in ("chat", "confirm"):
+        discussion = "follow_ups_remaining" in context
+        text = reply["text"].strip()
+        # A final message may acknowledge the player, never invite a reply
+        # just as the server deals the next question.
+        closing = (action == "confirm" and context.get("history") and text
+                   and "?" not in text and "؟" not in text)
+        if action == "chat" or closing:
+            meta = {"ai_generated": True}
+            if discussion:
+                meta["turn_id"] = signature[0]
+            message, _ = chat.post_message(
+                conversation=state.conversation, sender=actor, body=reply["text"],
+                client_id=f"ai-{request_id.hex}", meta=meta,
+            )
+        if action == "confirm":
+            game.confirm(actor, signature[0])
+        elif action == "chat" and discussion and settings.AI_CONFIRMING_CHAT_TIMEOUT_SECONDS > 0:
+            due_at = message.created_at + timedelta(seconds=settings.AI_CONFIRMING_CHAT_TIMEOUT_SECONDS)
+            state.discussion_due_at = due_at
+            state.save(update_fields=["discussion_due_at"])
+            transaction.on_commit(lambda: services.schedule_silence_continuation(state.pk, state.revision, due_at))
 
 
-def _failed(conversation_id, token, request_id, revision, code, retryable):
+def _failed(conversation_id, token, request_id, revision, code, retryable, review=None):
     with transaction.atomic():
         AIRequest.objects.filter(pk=request_id).update(status="FAILED", error_code=code,
                                                       finished_at=timezone.now(), delivery_payload={})
@@ -292,3 +313,11 @@ def _failed(conversation_id, token, request_id, revision, code, retryable):
             # Keep diagnostics in the database without posting a chat message.
         state.last_error = code
         state.save()
+        # Optional discussion must not strand an answered turn on a terminal
+        # provider error. Check both the turn and any new human message first.
+        if review and state.retry_at is None and state.revision == revision:
+            state.conversation = Conversation.objects.select_for_update().get(pk=conversation_id)
+            if services.valid(state):
+                action, signature, context = services.snapshot(state)
+                if action == "confirm" and (signature, context["latest_message_id"]) == review:
+                    game.confirm(state.persona.user, signature[0])
