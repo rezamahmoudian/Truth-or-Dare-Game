@@ -87,7 +87,7 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
         if mode.target_gender:
             personas = personas.filter(gender=mode.target_gender)
         if not personas.exists():
-            raise DomainError("ai_no_persona", "فعلاً شخصیت فعالی برای بازی پیدا نشد.", 503)
+            raise DomainError("ai_no_persona", "فعلاً هم‌بازی پیدا نشد.", 503)
 
     if not user.is_onboarded:
         raise DomainError("profile_incomplete", "اول پروفایلت رو کامل کن.", 409)

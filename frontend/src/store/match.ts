@@ -1,11 +1,10 @@
 import { create } from "zustand";
 
 import * as api from "@/lib/matchApi";
-import type { AISettings, MatchMode, MatchTicket, Person } from "@/lib/types";
+import type { MatchMode, MatchTicket, Person } from "@/lib/types";
 import { socket } from "@/lib/ws";
 
 type MatchStore = {
-  aiSettings: AISettings | null;
   modes: MatchMode[];
   onlineCount: number;
   activePeople: Person[];
@@ -47,7 +46,6 @@ function rememberedSearch(): number | undefined {
 }
 
 export const useMatch = create<MatchStore>((set, get) => ({
-  aiSettings: null,
   modes: [],
   onlineCount: 0,
   activePeople: [],
@@ -116,7 +114,6 @@ export const useMatch = create<MatchStore>((set, get) => ({
     lobbyRequest ??= api.getLobby().then(lobby => {
       set({
         modes: lobby.modes,
-        aiSettings: lobby.ai_settings ?? null,
         onlineCount: lobby.online_count,
         activePeople: lobby.active_people,
         loaded: true,

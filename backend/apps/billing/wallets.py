@@ -222,7 +222,7 @@ def consume_credit(*, user, ticket_id):
         raise DomainError("match_not_engaged", "این مچ هنوز واجد شرایط مصرف اعتبار نیست.", 409)
     from apps.chat.models import Participant
     if ticket.conversation_id and Participant.objects.filter(conversation_id=ticket.conversation_id, user__is_ai=True).exists():
-        raise DomainError("human_match_required", "اعتبار مچ انسانی برای بازی AI مصرف نمی‌شود.", 409)
+        raise DomainError("human_match_required", "برای این بازی اعتباری مصرف نمی‌شود.", 409)
     grant = reservation.entitlement
     grant.remaining -= 1
     grant.reserved -= 1

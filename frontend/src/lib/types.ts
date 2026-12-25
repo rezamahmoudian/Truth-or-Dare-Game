@@ -135,14 +135,7 @@ export type MatchMode = {
   queue_state: "FAST" | "SLOW" | "EMPTY";
 };
 
-export type AISettings = {
-  fallback_enabled: boolean;
-  session_min_minutes: number;
-  session_max_minutes: number;
-};
-
 export type Lobby = {
-  ai_settings: AISettings;
   modes: MatchMode[];
   online_count: number;
   active_people: Person[];
@@ -151,7 +144,6 @@ export type Lobby = {
 export type MatchTicket = {
   uses_credit?: boolean;
   credit_status?: "HELD" | "CONSUMED" | "RELEASED" | "EXPIRED" | null;
-  ai_fallback_at?: string | null;
   id: number;
   mode: string;
   state: "QUEUED" | "MATCHED" | "CANCELLED" | "EXPIRED";

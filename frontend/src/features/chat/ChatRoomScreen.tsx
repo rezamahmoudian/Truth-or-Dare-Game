@@ -127,7 +127,7 @@ export function ChatRoomScreen() {
   const subtitle =
     isSystem ? "پیام‌های سیستم" : status !== "open"
       ? "در حال اتصال…"
-      : ai ? (isClosed ? "گفتگو بسته شده" : "هم‌بازی هوش مصنوعی")
+      : ai ? (isClosed ? "گفتگو بسته شده" : null)
       : typingIds.length > 0
         ? "در حال نوشتن…"
         : conversation && conversation.max_players > 2 ? `${faNum(online.length)} نفر آنلاین`
@@ -168,13 +168,13 @@ export function ChatRoomScreen() {
               <span className="block truncate text-[16px] font-bold leading-tight">
                 <VipName vip={conversation?.max_players === 2 ? other?.vip : undefined}>{title}</VipName>
               </span>
-              <span
+              {subtitle && <span
                 className={`block truncate text-[12px] leading-tight ${
                   typingIds.length > 0 || (other && online.includes(other.id)) ? "text-ok" : "text-faint"
                 }`}
               >
                 {subtitle}
-              </span>
+              </span>}
             </span>
           </button>
 
