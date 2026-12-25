@@ -222,6 +222,8 @@ def join_by_code(user: User, code: str) -> tuple[Conversation, bool]:
         raise DomainError("room_closed", "این روم بسته شده است.", 410)
 
     existing = Participant.objects.filter(conversation=conversation, user=user).first()
+    if conversation.is_daring and not existing:
+        raise DomainError("private_room", "این روم فقط برای دو هم‌بازی اولیه است.", 403)
     if existing and existing.left_at is None:
         return conversation, False
 
@@ -299,7 +301,7 @@ def pair_conversations(a: User, b: User):
 
 
 @transaction.atomic
-def get_or_create_pair(a: User, b: User, *, room=False, preferred_id=None) -> Conversation:
+def get_or_create_pair(a: User, b: User, *, room=False, preferred_id=None, is_daring=False) -> Conversation:
     # All entry points take the same ordered lock, including simultaneous
     # invitations, matchmaking and opening a friend's chat.
     lock_players([a.pk, b.pk])
@@ -320,6 +322,7 @@ def get_or_create_pair(a: User, b: User, *, room=False, preferred_id=None) -> Co
             type=ConversationType.ROOM if room else ConversationType.DIRECT,
             status=ConversationStatus.ACTIVE, max_players=2,
             owner=a if room else None,
+            is_daring=is_daring,
             code=Conversation.generate_code() if room else None,
         )
         Participant.objects.bulk_create([
@@ -330,7 +333,10 @@ def get_or_create_pair(a: User, b: User, *, room=False, preferred_id=None) -> Co
         conversation.status = ConversationStatus.ACTIVE
         if conversation.type == ConversationType.ROOM and conversation.owner_id not in [a.pk, b.pk]:
             conversation.owner = a
-        conversation.save(update_fields=["status", "owner"])
+        if room:
+            # Only a new match changes the mode of a reused two-person chat.
+            conversation.is_daring = is_daring
+        conversation.save(update_fields=["status", "owner", "is_daring"])
         # Keep read/clear cursors: reopening must not restore deleted messages.
         conversation.participants.update(left_at=None)
         conversation.participants.filter(user=a).update(hidden_at=None)

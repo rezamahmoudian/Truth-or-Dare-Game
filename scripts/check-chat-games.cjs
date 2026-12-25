@@ -14,7 +14,7 @@ const os=require('node:os');
    const req=route.request();
    if(req.method()==='POST'){
     const body=req.postDataJSON();posts.push(body);
-    current={session:{id:posts.length,conversation_id:conv.id,status:'ACTIVE',turn_order:[1,2],turn_index:0,round_number:1,play_mode:body.play_mode,category:'',max_intensity:body.max_intensity,ended_reason:''},turn:{id:posts.length,player_id:1,status:body.play_mode==='DEEP_TALK'?'ANSWERING':'CHOOSING',choice:'TRUTH',prompt:body.play_mode==='DEEP_TALK'?{id:1,text:'سؤال آزمایشی',type:'TRUTH',category:'BOLD',intensity:3}:null,confirmations:[],confirmations_required:1}};
+    current={session:{id:posts.length,conversation_id:conv.id,status:'ACTIVE',turn_order:[1,2],turn_index:0,round_number:1,play_mode:body.play_mode,category:conv.is_daring?'BOLD':'',max_intensity:body.max_intensity,ended_reason:''},turn:{id:posts.length,player_id:1,status:body.play_mode==='DEEP_TALK'?'ANSWERING':'CHOOSING',choice:'TRUTH',prompt:body.play_mode==='DEEP_TALK'?{id:1,text:'سؤال آزمایشی',type:'TRUTH',category:'BOLD',intensity:3}:null,confirmations:[],confirmations_required:1}};
    }
    return route.fulfill({json:current});
   });
@@ -61,5 +61,13 @@ const os=require('node:os');
   assert.equal(await page.getByRole('button',{name:/فقط بین خودمون/}).count(),0);
   await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog').count(),0);
   assert.deepEqual(errors,[]);console.log('PASS deep option hidden for nonfriends and picker closes with Escape');
+  conv.is_daring=true;
+  await page.reload();
+  await page.getByRole('button',{name:'شروع بازی جدید',exact:true}).click();
+  await page.getByRole('button',{name:/فقط بین خودمون.*بازی جسورانه/,pressed:true}).waitFor();
+  await page.getByRole('button',{name:'شروع بازی جسورانه',exact:true}).click();
+  await page.getByText(/بازی جسورانه · دور/).waitFor();
+  assert.deepEqual(posts.at(-1),{max_intensity:3,play_mode:'DEEP_TALK'});
+  assert.deepEqual(errors,[]);console.log('PASS daring room defaults to bold questions for nonfriend host');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

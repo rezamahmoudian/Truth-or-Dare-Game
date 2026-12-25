@@ -183,7 +183,7 @@ export function ChatRoomScreen() {
           {showMenu && !isSystem && <div className="chat-room-menu flex w-full flex-wrap items-center gap-2 p-2">
           {monetization && !isClosed && <button type="button" className="min-h-11 rounded-field px-3 text-sm" onClick={() => { setShowItems(true); setShowMenu(false); }}>🎁 هدیه و استیکر</button>}
           <button type="button" className="min-h-11 rounded-field px-3 text-sm" onClick={() => { setShowPlayers(true); setShowMenu(false); }}>دیدن پروفایل بازیکن‌ها</button>
-          {conversation?.code && !isClosed && <CopyCode code={conversation.code} />}
+          {conversation?.code && !conversation.is_daring && !isClosed && <CopyCode code={conversation.code} />}
           {isOwner && !isClosed && (
             <CloseRoomButton
               conversationId={id}

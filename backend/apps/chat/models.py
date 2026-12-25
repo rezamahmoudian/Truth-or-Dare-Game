@@ -50,6 +50,7 @@ class Conversation(models.Model):
     )
 
     code = models.CharField(max_length=CODE_LENGTH, unique=True, null=True, blank=True)
+    is_daring = models.BooleanField(default=False, editable=False)
     max_players = models.PositiveSmallIntegerField(default=8)
     # A single read-only inbox for notices sent by the application team. It is
     # still a conversation so it gets the same history, unread count and

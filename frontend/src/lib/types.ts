@@ -231,6 +231,7 @@ export type Conversation = {
   code: string | null;
   owner_id: number | null;
   max_players: number;
+  is_daring?: boolean;
   is_system: boolean;
   created_at: string;
   last_message_at: string | null;

@@ -64,6 +64,10 @@ def session_deadline():
 class AISettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     fallback_enabled = models.BooleanField("اتصال خودکار کاربران منتظر به AI", default=True)
+    fallback_delay_seconds = models.PositiveSmallIntegerField(
+        "زمان انتظار پیش از اتصال خودکار (ثانیه)", default=120, validators=[MinValueValidator(1)],
+        help_text="برای جست‌وجوهای جدید اعمال می‌شود. بازیکن انسانی همیشه اولویت دارد.",
+    )
     session_min_minutes = models.PositiveSmallIntegerField("حداقل مدت جلسه (دقیقه)", default=10,
         validators=[MinValueValidator(1), MaxValueValidator(1440)])
     session_max_minutes = models.PositiveSmallIntegerField("حداکثر مدت جلسه (دقیقه)", default=20,
@@ -73,6 +77,7 @@ class AISettings(models.Model):
         verbose_name = "تنظیمات بازی با AI"
         verbose_name_plural = "تنظیمات بازی با AI"
         constraints = [
+            models.CheckConstraint(condition=models.Q(fallback_delay_seconds__gte=1), name="ai_fallback_delay_positive"),
             models.CheckConstraint(condition=models.Q(id=1), name="ai_settings_singleton"),
             models.CheckConstraint(condition=models.Q(session_min_minutes__gte=1,
                 session_max_minutes__lte=1440, session_max_minutes__gte=models.F("session_min_minutes")),

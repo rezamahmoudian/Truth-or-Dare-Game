@@ -28,14 +28,13 @@ from apps.chat.models import (
 from apps.core.errors import DomainError
 from apps.core.locking import lock_players
 from apps.matchmaking.lock import redis_lock
-from apps.matchmaking.models import MatchMode, MatchTicket, TicketState
+from apps.matchmaking.models import OPPOSITE_GENDER, MatchMode, MatchTicket, TicketState
 from apps.matchmaking.payloads import ticket_payload
 from apps.users.models import Block, User
 
 logger = logging.getLogger("ft.match")
 
 LOCK_KEY = "mm:lock"
-AI_FALLBACK_SECONDS = 120
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +94,14 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
     if user.age is not None and user.age < mode.min_age:
         raise DomainError("too_young", "این حالت برای سن شما نیست.", 403)
 
+    want_gender = mode.target_gender
+    if mode.is_daring:
+        if mode.is_ai or mode.size_min != 2 or mode.size_max != 2:
+            raise DomainError("invalid_mode", "بازی جسورانه باید دونفره باشد.", 409)
+        if user.is_ai or not user.is_active or (user.age or 0) < 18 or user.gender not in OPPOSITE_GENDER:
+            raise DomainError("daring_not_allowed", "بازی جسورانه برای افراد ۱۸ سال به بالاست.", 403)
+        want_gender = OPPOSITE_GENDER[user.gender]
+
     existing = active_ticket(user)
     # Reconnecting to the same search must not mint another ticket.
     if existing and existing.mode_id == mode.pk:
@@ -125,12 +132,18 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
     if existing:
         cancel(user, notify=False)
 
+    from apps.ai_players.models import AISettings
     from apps.ai_players.services import available
+
+    fallback_at = None
+    if (allow_ai_fallback and mode.allow_ai_fallback and not needs_credit and not mode.is_ai
+            and mode.size_min == mode.size_max == 2 and (user.age or 0) >= 18 and not user.is_ai and available()):
+        fallback_at = timezone.now() + timedelta(seconds=AISettings.load().fallback_delay_seconds)
     ticket = MatchTicket.objects.create(
             user=user,
             mode=mode,
             my_gender=user.gender,
-            want_gender=mode.target_gender,
+            want_gender=want_gender,
             size_min=mode.size_min,
             size_max=mode.size_max,
             category=mode.category,
@@ -138,9 +151,7 @@ def enqueue(user: User, mode_key: str, *, ai_consent: bool = False, use_credit: 
             funding_expires_at=(timezone.now() + timedelta(seconds=settings.MATCH_FUNDING_HOLD_SECONDS)
                                 if needs_credit or mode.daily_limit else None),
             ai_consent=ai_consent,
-            ai_fallback_at=(timezone.now() + timedelta(seconds=AI_FALLBACK_SECONDS)
-                            if allow_ai_fallback and available() and not needs_credit and not mode.is_ai and mode.size_min == mode.size_max == 2
-                            and user.age is not None and user.age >= 18 and not user.is_ai else None),
+            ai_fallback_at=fallback_at,
     )
     if needs_credit:
         wallets.reserve_credit(user=user, ticket_id=ticket.pk)
@@ -208,19 +219,20 @@ def _queue_size(ticket: MatchTicket) -> int:
     return MatchTicket.objects.filter(
         state=TicketState.QUEUED,
         mode__is_ai=False,
+        mode__is_daring=ticket.mode.is_daring,
         size_min=ticket.size_min,
         size_max=ticket.size_max,
     ).count()
 
 
-def queue_sizes() -> dict[tuple[int, int], int]:
+def queue_sizes() -> dict[tuple[int, int, bool], int]:
     """How many people are waiting, grouped by the shape of room they want."""
     rows = (
         MatchTicket.objects.filter(state=TicketState.QUEUED, mode__is_ai=False)
-        .values("size_min", "size_max")
+        .values("size_min", "size_max", "mode__is_daring")
         .annotate(total=Count("id"))
     )
-    return {(row["size_min"], row["size_max"]): row["total"] for row in rows}
+    return {(row["size_min"], row["size_max"], row["mode__is_daring"]): row["total"] for row in rows}
 
 
 def lobby_presence():
@@ -311,6 +323,11 @@ def _compatible(a: MatchTicket, b: MatchTicket) -> bool:
         return False
     if (a.size_min, a.size_max) != (b.size_min, b.size_max):
         return False
+
+    if a.mode.is_daring or b.mode.is_daring:
+        return (a.mode.is_daring and b.mode.is_daring
+                and a.want_gender == b.my_gender and b.want_gender == a.my_gender
+                and OPPOSITE_GENDER.get(a.my_gender) == b.my_gender)
 
     cat_a, cat_b = _effective_category(a), _effective_category(b)
     if cat_a and cat_b and cat_a != cat_b:
@@ -433,7 +450,7 @@ def _match_once() -> dict:
     now = timezone.now()
     if fallback:
         for ticket in tickets:
-            if (ticket.pk not in reserved and ticket.ai_fallback_at
+            if (ticket.pk not in reserved and ticket.mode.allow_ai_fallback and ticket.ai_fallback_at
                     and ticket.ai_fallback_at <= now and not ticket.uses_credit
                     and match_ticket(ticket)):
                 ai_matched += 1
@@ -445,7 +462,7 @@ def _match_once() -> dict:
         updates = [
             (ticket.user_id, "mm.searching", ticket_payload(
                 ticket, waited=_waited(ticket), fallback=fallback,
-                queue_size=sizes.get((ticket.size_min, ticket.size_max), 0),
+                queue_size=sizes.get((ticket.size_min, ticket.size_max, ticket.mode.is_daring), 0),
             )) for ticket in waiting
         ]
         transaction.on_commit(lambda: broadcast.to_many(updates))
@@ -475,7 +492,7 @@ def _expire_stale(tickets: list[MatchTicket], *, fallback=None) -> int:
     free = []
     for ticket in tickets:
         limit = settings.MATCH_TICKET_TTL_SECONDS
-        if fallback and ticket.ai_fallback_at and not ticket.uses_credit:
+        if fallback and ticket.mode.allow_ai_fallback and ticket.ai_fallback_at and not ticket.uses_credit:
             limit = max(limit, int((ticket.ai_fallback_at - ticket.created_at).total_seconds()) + 120)
         funding_ended = bool(ticket.funding_expires_at and ticket.funding_expires_at <= timezone.now())
         if ticket.uses_credit:
@@ -543,7 +560,7 @@ def _widen_overdue(tickets: list[MatchTicket]) -> int:
 
 
 def _widen_ids(tickets: list[MatchTicket]) -> list[int]:
-    due = [t for t in tickets if not t.uses_credit and not t.widened
+    due = [t for t in tickets if not t.uses_credit and not t.widened and not t.mode.is_daring
            and _waited(t) >= t.mode.widen_after_seconds]
     if not due:
         return []
@@ -611,13 +628,15 @@ def _form_groups(tickets: list[MatchTicket]) -> list[list[MatchTicket]]:
     def candidates(sequence):
         # Partition by every attribute used in _compatible. Each bucket is in
         # priority order. A missing gender need never scan the entire queue.
+        def bucket(ticket):
+            return (ticket.size_min, ticket.size_max, ticket.my_gender, ticket.mode.is_daring,
+                    _effective_want_gender(ticket), _effective_category(ticket))
+
         pools = defaultdict(dict)
         ranks = {}
         for rank, ticket in enumerate(sequence):
             if ticket.pk not in used:
-                key = (ticket.size_min, ticket.size_max, ticket.my_gender,
-                       _effective_want_gender(ticket), _effective_category(ticket))
-                pools[key][ticket.pk] = ticket
+                pools[bucket(ticket)][ticket.pk] = ticket
                 ranks[ticket.pk] = rank
 
         def eligible(seed, gender=None):
@@ -630,9 +649,7 @@ def _form_groups(tickets: list[MatchTicket]) -> list[list[MatchTicket]]:
             return heapq.merge(*buckets, key=lambda t: ranks[t.pk])
 
         def discard(ticket):
-            key = (ticket.size_min, ticket.size_max, ticket.my_gender,
-                   _effective_want_gender(ticket), _effective_category(ticket))
-            pools[key].pop(ticket.pk, None)
+            pools[bucket(ticket)].pop(ticket.pk, None)
 
         return eligible, discard
 
@@ -682,6 +699,8 @@ def _commit_group(group: list[MatchTicket]) -> Conversation | None:
     if len(locked) != len(group) or any(t.state != TicketState.QUEUED for t in locked):
         return None
     group = locked
+    if any(t.mode.is_daring and (len(group) != 2 or not t.valid_daring_player()) for t in group):
+        return None
     # Revalidate fresh snapshots before opening a room.
     if any(not _compatible(a, b) for i, a in enumerate(group) for b in group[i + 1:]):
         return None
@@ -699,7 +718,9 @@ def _commit_group(group: list[MatchTicket]) -> Conversation | None:
 
     if len(group) == 2 and mode.size_max == 2:
         players = sorted(group, key=lambda t: t.created_at)
-        conversation = chat_services.get_or_create_pair(players[0].user, players[1].user, room=True)
+        conversation = chat_services.get_or_create_pair(
+            players[0].user, players[1].user, room=True, is_daring=mode.is_daring,
+        )
     else:
         conversation = Conversation.objects.create(
             type=ConversationType.ROOM,
@@ -737,7 +758,8 @@ def _commit_group(group: list[MatchTicket]) -> Conversation | None:
     names = "، ".join(t.user.display_name or t.user.username for t in group)
     chat_services.post_system_message(
         conversation,
-        f"{names} به هم وصل شدند. اول سلام کنید — هر وقت آماده بودید بازی را شروع کنید.",
+        f"{names} وارد بازی جسورانه شدند. هر وقت آماده بودید، میزبان از دکمهٔ «بازی» شروع کنه."
+        if mode.is_daring else f"{names} به هم وصل شدند. اول سلام کنید — هر وقت آماده بودید بازی را شروع کنید.",
     )
 
     logger.info(

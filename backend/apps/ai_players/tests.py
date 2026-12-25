@@ -789,6 +789,42 @@ class AIPlayerTests(TestCase):
             created_at=now - timedelta(seconds=121), ai_fallback_at=now - timedelta(seconds=1))
         ticket.refresh_from_db()
 
+    def test_custom_delay_and_mode_switch(self):
+        config = AISettings.load()
+        config.fallback_delay_seconds = 0
+        with self.assertRaises(ValidationError):
+            config.full_clean()
+        config.fallback_delay_seconds = 45
+        config.save()
+        ticket = self.fallback_ticket()
+        self.assertAlmostEqual((ticket.ai_fallback_at - ticket.created_at).total_seconds(), 45, delta=1)
+        self.make_due(ticket)
+        ticket.mode.allow_ai_fallback = False
+        ticket.mode.save()
+        self.assertFalse(services.match_ticket(ticket))
+        self.assertIsNone(matchmaking.status(self.human)["ai_fallback_at"])
+        matchmaking.cancel(self.human)
+        self.assertIsNone(self.fallback_ticket().ai_fallback_at)
+
+    def test_daring_fallback_requires_matching_persona_and_can_start(self):
+        mode = MatchMode.objects.create(key="daring", title="جسورانه", is_daring=True, allow_ai_fallback=True)
+        self.human.gender = "F"
+        self.human.save()
+        ticket = matchmaking.enqueue(self.human, mode.key)
+        self.make_due(ticket)
+        self.assertFalse(services.match_ticket(ticket))
+        matchmaking.cancel(self.human)
+        self.human.gender = "M"
+        self.human.save()
+        ticket = matchmaking.enqueue(self.human, mode.key)
+        self.make_due(ticket)
+        self.assertTrue(services.match_ticket(ticket))
+        ticket.refresh_from_db()
+        self.assertTrue(ticket.conversation.is_daring)
+        Prompt.objects.create(text="test bold", type="TRUTH", category="BOLD", review_status="APPROVED", is_active=True)
+        session = game.start_game(self.human, ticket.conversation, play_mode="DEEP_TALK")
+        self.assertEqual(session.category, "BOLD")
+
     def test_fallback_threshold_is_two_minutes_and_persisted_on_reconnect(self):
         ticket = self.fallback_ticket()
         self.assertAlmostEqual((ticket.ai_fallback_at - ticket.created_at).total_seconds(), 120, delta=1)
@@ -982,12 +1018,13 @@ class AIPlayerTests(TestCase):
         admin = User.objects.create_superuser(username="settings-admin", password="test-only")
         self.client.force_login(admin)
         url = "/admin/ai_players/aisettings/1/change/"
-        response = self.client.post(url, {"session_min_minutes": 21, "session_max_minutes": 20, "_save": "Save"})
+        response = self.client.post(url, {"fallback_delay_seconds": 45, "session_min_minutes": 21, "session_max_minutes": 20, "_save": "Save"})
         self.assertEqual(response.status_code, 200)
         config.refresh_from_db()
         self.assertEqual(config.session_min_minutes, 10)
-        self.assertEqual(self.client.post(url, {"session_min_minutes": 7, "session_max_minutes": 13, "_save": "Save"}).status_code, 302)
+        self.assertEqual(self.client.post(url, {"fallback_delay_seconds": 45, "session_min_minutes": 7, "session_max_minutes": 13, "_save": "Save"}).status_code, 302)
         config.refresh_from_db()
         self.assertFalse(config.fallback_enabled)
+        self.assertEqual(config.fallback_delay_seconds, 45)
         self.assertEqual(self.client.get("/api/lobby/").data["ai_settings"], config.public_payload())
         self.assertEqual(self.client.get("/api/ai/personas/").data["settings"], config.public_payload())

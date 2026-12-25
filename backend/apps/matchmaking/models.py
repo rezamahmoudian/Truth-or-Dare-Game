@@ -5,6 +5,8 @@ from django.db.models import Q
 from apps.game.models import Category
 from apps.users.models import Gender
 
+OPPOSITE_GENDER = {Gender.MALE: Gender.FEMALE, Gender.FEMALE: Gender.MALE}
+
 
 class MatchMode(models.Model):
     """A row per way to start a game.
@@ -45,6 +47,11 @@ class MatchMode(models.Model):
     is_featured = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_ai = models.BooleanField("بازی با هوش مصنوعی", default=False)
+    is_daring = models.BooleanField("بازی جسورانه", default=False, editable=False)
+    allow_ai_fallback = models.BooleanField(
+        "اتصال خودکار به هوش مصنوعی", default=True,
+        help_text="فقط برای صف دونفرهٔ رایگان و در صورت فعال بودن تنظیمات سراسری.",
+    )
     sort_order = models.PositiveSmallIntegerField(default=100)
 
     class Meta:
@@ -132,3 +139,12 @@ class MatchTicket(models.Model):
 
     def __str__(self) -> str:
         return f"ticket {self.pk} {self.user_id} → {self.mode_id} ({self.state})"
+
+    def valid_daring_player(self) -> bool:
+        # Recheck the profile before a human or automatic match is committed.
+        return (
+            self.mode.is_active and self.user.is_active and not self.user.is_ai
+            and self.user.gender == self.my_gender and self.want_gender == OPPOSITE_GENDER.get(self.my_gender)
+            and (self.user.age or 0) >= max(18, self.mode.min_age)
+            and self.mode.size_min == self.mode.size_max == self.size_min == self.size_max == 2
+        )

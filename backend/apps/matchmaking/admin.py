@@ -17,9 +17,10 @@ class MatchModeAdmin(admin.ModelAdmin):
         "is_featured",
         "is_active",
         "is_ai",
+        "allow_ai_fallback",
         "sort_order",
     )
-    list_editable = ("is_featured", "is_active", "sort_order")
+    list_editable = ("is_featured", "is_active", "allow_ai_fallback", "sort_order")
     list_filter = ("is_active", "is_featured", "target_gender")
     search_fields = ("key", "title")
 

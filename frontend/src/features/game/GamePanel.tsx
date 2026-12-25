@@ -78,7 +78,7 @@ export function GamePanel({
               ends it, so there is nothing to be a fraction of. Counting up is
               the honest display. */}
           <span>
-            {session.play_mode === "DEEP_TALK" ? "گفت‌وگوی عمیق · " : ""}دور {faNum(session.round_number)} · {isMine ? "نوبت تو" : playerName}
+            {session.play_mode === "DEEP_TALK" ? (session.category === "BOLD" ? "بازی جسورانه · " : "گفت‌وگوی عمیق · ") : ""}دور {faNum(session.round_number)} · {isMine ? "نوبت تو" : playerName}
           </span>
 
           {turn.status === "CONFIRMING" && turn.confirmations_required > 1 && (

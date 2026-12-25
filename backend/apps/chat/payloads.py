@@ -120,6 +120,7 @@ def conversation_payload(
         "code": conversation.code,
         "owner_id": conversation.owner_id,
         "max_players": conversation.max_players,
+        "is_daring": conversation.is_daring,
         "is_system": conversation.is_system,
         "created_at": conversation.created_at.isoformat(),
         "last_message_at": (

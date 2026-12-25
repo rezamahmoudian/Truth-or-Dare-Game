@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import { GameInvitationsLink } from "@/features/play/GameInvitations";
 
 import { WaitingOverlay } from "@/features/play/WaitingOverlay";
-import { AIIntroSheet } from "@/features/play/AIIntroSheet";
 import { InstallBanner } from "@/features/pwa/PwaChrome";
 import { ApiError } from "@/lib/auth";
 import * as chatApi from "@/lib/chatApi";
@@ -38,13 +37,11 @@ export function PlayScreen() {
   const monetization = useMonetization();
 
   const me = useSession((s) => s.user);
-  const modes = useMatch((s) => s.modes);
+  const modes = useMatch((s) => s.modes).filter(mode => !mode.is_ai);
   const onlineCount = useMatch((s) => s.onlineCount);
   const activePeople = useMatch((s) => s.activePeople);
   const loaded = useMatch((s) => s.loaded);
   const lobbyError = useMatch(s => s.lobbyError);
-  const fallback = useMatch(s => s.aiSettings?.fallback_enabled === true);
-  const [allowAI, setAllowAI] = useState(false);
   const ticket = useMatch((s) => s.ticket);
   const expired = useMatch((s) => s.expired);
   const matchedId = useMatch((s) => s.matchedConversationId);
@@ -57,7 +54,6 @@ export function PlayScreen() {
 
   const [error, setError] = useState<string | null>(null);
   const [showCode, setShowCode] = useState(false);
-  const [aiMode, setAIMode] = useState<MatchMode | null>(null);
   const [limitedMode, setLimitedMode] = useState<MatchMode | null>(null);
   const [creditMode, setCreditMode] = useState<MatchMode | null>(null);
 
@@ -86,9 +82,8 @@ export function PlayScreen() {
       return;
     }
     if (mode.remaining_today === 0) { setLimitedMode(mode); return; }
-    if (mode.is_ai) { setAIMode(mode); return; }
     try {
-      await enqueue(mode.key, false, false, fallback && allowAI && mode.size_max === 2);
+      await enqueue(mode.key);
     } catch (err) {
       if (err instanceof ApiError && err.body && typeof err.body === "object" && "code" in err.body && err.body.code === "credit_confirmation_required") {
         if (monetization) setCreditMode(mode);
@@ -119,9 +114,6 @@ export function PlayScreen() {
         setCreditMode(null);
       }} />}
       {ticket && <WaitingOverlay ticket={ticket} title={waitingTitle} />}
-      {aiMode && <AIIntroSheet onClose={() => setAIMode(null)} onStart={async () => {
-        await enqueue(aiMode.key, true); setAIMode(null);
-      }} />}
 
       <div className="mx-auto flex max-w-md flex-col gap-5 px-4 pb-8 pt-1">
         <div className="lobby-greeting">
@@ -156,11 +148,6 @@ export function PlayScreen() {
         </div>}
         {!loaded && !lobbyError && <LobbySkeleton />}
         {loaded && !modes.length && !lobbyError && <p role="status">فعلاً حالت بازی فعالی نداریم. می‌تونی با کد وارد اتاق دوستت بشی.</p>}
-        {fallback && <label className="surface-card flex min-h-11 items-center gap-3 rounded-card p-3 text-sm leading-6">
-          <input type="checkbox" checked={allowAI} onChange={e => setAllowAI(e.target.checked)} />
-          اگر تا دو دقیقه هم‌بازی پیدا نشد، در بازی دونفرهٔ رایگان با هوش مصنوعی بازی می‌کنم.
-        </label>}
-
         {hero && <HeroCard mode={hero} onPick={pick} />}
 
         {(loaded || lobbyError) && (

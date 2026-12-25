@@ -17,16 +17,16 @@ export function ChatGameLauncher({ conversation, selfId }: { conversation: Conve
   if (!canStart) return null;
   return <>
     <button type="button" className="chat-new-game" onClick={() => setOpen(true)} aria-label="شروع بازی جدید" title="شروع بازی جدید"><span aria-hidden>🎲</span><span>بازی</span></button>
-    {open && <GamePicker conversationId={conversation.id} isFriend={isFriend} onClose={() => setOpen(false)} />}
+    {open && <GamePicker conversationId={conversation.id} isFriend={isFriend} daring={!!conversation.is_daring} onClose={() => setOpen(false)} />}
   </>;
 }
 
-function GamePicker({ conversationId, isFriend, onClose }: { conversationId: string; isFriend: boolean; onClose: () => void }) {
+function GamePicker({ conversationId, isFriend, daring, onClose }: { conversationId: string; isFriend: boolean; daring: boolean; onClose: () => void }) {
   const monetization = useMonetization();
   const { data: inventory } = useInventory();
   const [packId, setPackId] = useState<number | undefined>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [mode, setMode] = useState<"CLASSIC" | "DEEP_TALK">("CLASSIC");
+  const [mode, setMode] = useState<"CLASSIC" | "DEEP_TALK">(daring ? "DEEP_TALK" : "CLASSIC");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -63,7 +63,7 @@ function GamePicker({ conversationId, isFriend, onClose }: { conversationId: str
     <header><div><span className="game-picker-eyebrow">همین‌جا، توی چت خودتون</span><h2 id="game-picker-title">یه بازی تازه؟</h2></div><button type="button" disabled={busy} aria-label="بستن انتخاب بازی" onClick={onClose}>✕</button></header>
     <div className="game-mode-options" role="group" aria-label="انتخاب نوع بازی">
       <button type="button" disabled={busy} aria-pressed={!deep} className="game-mode-classic" onClick={() => setMode("CLASSIC")}><span className="game-mode-icon" aria-hidden>🎲</span><span><strong>جرئت یا حقیقت</strong><small>یه سؤال، یه چالش، کلی خنده</small></span><i aria-hidden>{!deep ? "●" : "○"}</i></button>
-      {isFriend ? <button type="button" disabled={busy} aria-pressed={deep} className="game-mode-deep" onClick={() => setMode("DEEP_TALK")}><span className="game-mode-icon" aria-hidden>😏</span><span><em>فقط بین خودمون</em><strong>گفت‌وگوی عمیق</strong><small>یه کم خصوصی‌تر… یه کم جسورتر</small></span><i aria-hidden>{deep ? "●" : "○"}</i></button> : <p className="deep-friends-hint">گفت‌وگوی عمیق در چت دونفره، بعد از قبول دوستی باز می‌شه.</p>}
+      {daring || isFriend ? <button type="button" disabled={busy} aria-pressed={deep} className="game-mode-deep" onClick={() => setMode("DEEP_TALK")}><span className="game-mode-icon" aria-hidden>😏</span><span><em>فقط بین خودمون</em><strong>{daring ? "بازی جسورانه" : "گفت‌وگوی عمیق"}</strong><small>{daring ? "سؤال‌های شخصی دربارهٔ رابطه و صمیمیت" : "یه کم خصوصی‌تر… یه کم جسورتر"}</small></span><i aria-hidden>{deep ? "●" : "○"}</i></button> : <p className="deep-friends-hint">گفت‌وگوی عمیق در چت دونفره، بعد از قبول دوستی باز می‌شه.</p>}
     </div>
     {deep && <p className="deep-mode-description">حرف‌هایی که معمولاً نمی‌پرسیم 😉<br />سؤال‌های خصوصی و بیشتر جسورانه؛ جواب‌ها توی همین چت. هر سؤال رو نخواستی، ردش کن.</p>}
     {monetization && <label className="block px-4 text-sm">بانک سؤال<select className="my-2 min-h-11 w-full rounded-xl bg-surface p-2" disabled={busy} value={packId ?? ""} onChange={e => setPackId(e.target.value ? Number(e.target.value) : undefined)}><option value="">سؤال‌های اصلی · رایگان</option>{inventory?.items.filter(row => row.item.kind === "PACK").map(row => <option key={row.id} value={row.item.id}>{row.item.title}</option>)}</select></label>}
@@ -81,6 +81,6 @@ function GamePicker({ conversationId, isFriend, onClose }: { conversationId: str
         setConfirmed(false);
         try { await load(conversationId); const latest = useGame.getState().byConversation[conversationId]?.session; setReplaceId(latest?.status === "ACTIVE" ? latest.id : undefined); } catch { setLoading(true); }
       } finally { setBusy(false); }
-    }}>{busy ? "داریم شروع می‌کنیم…" : loading ? "در حال دریافت وضعیت…" : deep ? "بریم سر حرف‌های نگفته 😉" : "شروع بازی جدید"}</button>
+    }}>{busy ? "داریم شروع می‌کنیم…" : loading ? "در حال دریافت وضعیت…" : deep ? (daring ? "شروع بازی جسورانه" : "بریم سر حرف‌های نگفته 😉") : "شروع بازی جدید"}</button>
   </dialog>;
 }

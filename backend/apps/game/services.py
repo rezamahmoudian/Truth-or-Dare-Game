@@ -51,7 +51,7 @@ from apps.game.models import (
     TurnStatus,
 )
 from apps.game.payloads import session_payload
-from apps.users.models import User
+from apps.users.models import Gender, User
 
 logger = logging.getLogger("ft.game")
 
@@ -219,6 +219,27 @@ def friend_pair(conversation: Conversation) -> bool:
     ).exists()
 
 
+def _can_play_deep(conversation: Conversation, players: list[User]) -> bool:
+    if len(players) != 2 or conversation.max_players != 2 or players[0].blocks_or_blocked_by(players[1]):
+        return False
+    if conversation.is_daring and {p.gender for p in players} != {Gender.MALE, Gender.FEMALE}:
+        return False
+    for player in players:
+        if not player.is_active:
+            return False
+        if player.is_ai and conversation.is_daring:
+            # AI profiles store age on Persona, not on the linked user.
+            from apps.ai_players.models import AIConversation
+            if not AIConversation.objects.filter(
+                conversation=conversation, persona__user=player, persona__age__gte=18,
+                persona__gender=player.gender, persona__is_active=True,
+            ).exists():
+                return False
+        elif (player.age or 0) < 18:
+            return False
+    return True
+
+
 def is_owner(user: User, conversation: Conversation) -> bool:
     """A DIRECT chat has two equals, so either of them counts as the owner."""
     if conversation.type == ConversationType.DIRECT:
@@ -280,15 +301,15 @@ def _pick_prompt(session: GameSession, prompt_type: str) -> Prompt:
         intensity__lte=session.max_intensity,
         min_players__lte=len(session.turn_order),
     )
-    if session.play_mode == "DEEP_TALK":
-        queryset = queryset.filter(category__in=[Category.FUNNY, Category.BOLD], type=PromptType.TRUTH)
-    elif session.category:
+    if session.category:
         queryset = queryset.filter(category=session.category)
+    elif session.play_mode == "DEEP_TALK":
+        queryset = queryset.filter(category__in=[Category.FUNNY, Category.BOLD], type=PromptType.TRUTH)
 
     unused = queryset.exclude(pk__in=session.used_prompt_ids)
     # Used IDs persist for the entire session, including skipped prompts.
     # Exhaustion must never recycle a question already shown to these players.
-    if session.play_mode == "DEEP_TALK":
+    if session.play_mode == "DEEP_TALK" and not session.category:
         preferred = Category.BOLD if random.random() < 0.7 else Category.FUNNY
         prompt = unused.filter(category=preferred).order_by("?").first()
         if prompt is None:
@@ -357,13 +378,14 @@ def start_game(
         if not InventoryGrant.objects.filter(user=user, item_id=prompt_pack_id, snapshot__kind="PACK").exists():
             raise DomainError("pack_not_owned", "این بستهٔ سؤال در مجموعهٔ تو نیست.", 403)
     if play_mode == "DEEP_TALK":
-        if not friends:
+        if not friends and not conversation.is_daring:
             raise DomainError("friends_only", "گفت‌وگوی عمیق فقط در چت دونفره با دوستت فعال است.", 403)
         players = list(User.objects.filter(pk__in=chat_services.participant_user_ids(conversation.pk)))
-        if any(p.age is None or p.age < 18 or not p.is_active for p in players) or players[0].blocks_or_blocked_by(players[1]):
-            raise DomainError("deep_not_allowed", "امکان شروع گفت‌وگوی عمیق با این بازیکن وجود ندارد.", 403)
-        category, max_intensity = "", 3
-        if not Prompt.objects.filter(type=PromptType.TRUTH, category__in=[Category.FUNNY, Category.BOLD],
+        if not _can_play_deep(conversation, players):
+            raise DomainError("deep_not_allowed", "امکان شروع این بازی با این بازیکن وجود ندارد.", 403)
+        category, max_intensity = Category.BOLD if conversation.is_daring else "", 3
+        categories = [category] if category else [Category.FUNNY, Category.BOLD]
+        if not Prompt.objects.filter(type=PromptType.TRUTH, category__in=categories,
             pack_id=prompt_pack_id, is_active=True, review_status=PromptReviewStatus.APPROVED, intensity__lte=3, min_players__lte=2).exists():
             raise DomainError("no_prompts", "هنوز سؤال خصوصی یا جسورانهٔ تأییدشده‌ای برای این حالت نداریم.", 409)
 
@@ -415,8 +437,12 @@ def start_game(
     for player in User.objects.filter(pk__in=player_ids):
         player.record_play()
 
+    announcement = "بازی شروع شد!"
+    if play_mode == "DEEP_TALK":
+        title = "بازی جسورانه" if conversation.is_daring else "گفت‌وگوی عمیق"
+        announcement = f"{title} شروع شد. هر سؤالی رو که دوست نداشتی، رد کن 😉"
     chat_services.post_system_message(
-        conversation, "گفت‌وگوی عمیق شروع شد؛ سؤال‌های خصوصی و جسورانه، با حق رد کردن هر سؤال 😉" if play_mode == "DEEP_TALK" else "بازی شروع شد!", meta={"game": "started", "session_id": session.pk, "play_mode": play_mode}
+        conversation, announcement, meta={"game": "started", "session_id": session.pk, "play_mode": play_mode}
     )
     _open_turn(session)
     return session

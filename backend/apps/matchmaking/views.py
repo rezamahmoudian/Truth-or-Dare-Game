@@ -35,7 +35,7 @@ def _modes_for(user) -> list[dict]:
 
     # Loading the lobby should not create or lock a wallet for every free user.
     credit_available = wallet_snapshot(user)["available"] if settings.MONETIZATION_ENABLED else 0
-    modes = list(MatchMode.objects.filter(is_active=True))
+    modes = list(MatchMode.objects.filter(is_active=True, is_ai=False))
     usage = dict(MatchTicket.objects.filter(
         user=user, uses_credit=False, mode_id__in=[m.pk for m in modes if m.daily_limit],
         quota_consumed_at__gte=timezone.now() - timedelta(hours=24),
@@ -46,7 +46,7 @@ def _modes_for(user) -> list[dict]:
             mode,
             remaining=services.remaining_today(user, mode, usage=usage),
             credit_available=credit_available,
-            queue_size=0 if mode.is_ai else sizes.get((mode.size_min, mode.size_max), 0),
+            queue_size=sizes.get((mode.size_min, mode.size_max, mode.is_daring), 0),
         )
         for mode in modes
     ]

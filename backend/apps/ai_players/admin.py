@@ -6,8 +6,8 @@ from .models import AIConversation, AIRequest, AISettings, Persona
 
 @admin.register(AISettings)
 class AISettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "fallback_enabled", "session_min_minutes", "session_max_minutes")
-    fields = ("fallback_enabled", "session_min_minutes", "session_max_minutes")
+    list_display = ("__str__", "fallback_enabled", "fallback_delay_seconds", "session_min_minutes", "session_max_minutes")
+    fields = ("fallback_enabled", "fallback_delay_seconds", "session_min_minutes", "session_max_minutes")
 
     def has_add_permission(self, request):
         return not AISettings.objects.exists() and super().has_add_permission(request)
@@ -17,7 +17,7 @@ class AISettingsAdmin(admin.ModelAdmin):
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
-        form.base_fields["fallback_enabled"].help_text = "برای همهٔ کاربران واجد شرایطِ بازی دونفره پس از ۲ دقیقه انتظار. خاموش‌کردن، اتصال‌های بعدی را متوقف می‌کند و جلسه‌های جاری ادامه دارند. سرویس GPT باید در سرور فعال باشد."
+        form.base_fields["fallback_enabled"].help_text = "فقط در حالت‌هایی که اتصال خودکار را برایشان فعال کرده‌اید. خاموش‌کردن، اتصال‌های بعدی را متوقف می‌کند و جلسه‌های جاری ادامه دارند. سرویس GPT باید در سرور فعال باشد."
         form.base_fields["session_max_minutes"].help_text = "مدت تصادفی هر جلسهٔ جدید بین حداقل و حداکثر انتخاب می‌شود. تغییرات فوراً برای جلسه‌های جدید اعمال می‌شود؛ زمان جلسه‌های جاری ثابت می‌ماند."
         return form
 

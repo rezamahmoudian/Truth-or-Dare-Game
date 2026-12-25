@@ -21,7 +21,7 @@ type MatchStore = {
   loadLobby: () => Promise<void>;
   loadModes: () => Promise<void>;
   resume: () => Promise<void>;
-  enqueue: (mode: string, aiConsent?: boolean, useCredit?: boolean, allowFallback?: boolean) => Promise<void>;
+  enqueue: (mode: string, aiConsent?: boolean, useCredit?: boolean) => Promise<void>;
   cancel: () => Promise<void>;
   clearMatch: () => void;
   dismissExpired: () => void;
@@ -150,10 +150,10 @@ export const useMatch = create<MatchStore>((set, get) => ({
     }
   },
 
-  async enqueue(mode, aiConsent = false, useCredit = false, allowFallback = false) {
+  async enqueue(mode, aiConsent = false, useCredit = false) {
     set({ error: null, expired: null });
     const startedVersion = ++matchVersion;
-    const ticket = await api.enqueue(mode, aiConsent, useCredit, allowFallback);
+    const ticket = await api.enqueue(mode, aiConsent, useCredit);
     if (ticket.state === "MATCHED" && ticket.conversation_id) {
       rememberSearch(null);
       set({ ticket: null, matchedConversationId: ticket.conversation_id });

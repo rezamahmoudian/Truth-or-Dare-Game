@@ -9,7 +9,7 @@ export function HeroCard({ mode, onPick }: { mode: MatchMode; onPick: (mode: Mat
   return <button type="button" onClick={() => onPick(mode)} className="press quick-card">
     <span className="quick-kicker">✦ بذار شانس انتخاب کنه</span>
     <h2>{mode.title}</h2>
-    <p>یه هم‌بازی تازه؛<br />شاید یه رفاقت غیرمنتظره!</p>
+    <p>با یه نفر تصادفی بازی کن،<br />شاید یه رفاقت غیرمنتظره!</p>
     <span className="game-card-art" aria-hidden="true">
       <span className="mini-playing-card"><b>؟</b><small>حقیقت</small></span>
       <span className="mini-playing-card"><b>ϟ</b><small>جرئت</small></span>
@@ -21,13 +21,13 @@ export function HeroCard({ mode, onPick }: { mode: MatchMode; onPick: (mode: Mat
 }
 
 export function ModeCard({ mode, onPick }: { mode: MatchMode; onPick: (mode: MatchMode) => void }) {
-  const photo = mode.key === 'girls' ? 'girl' : mode.key === 'boys' ? 'boy' : mode.key === 'deep' ? 'challenge' : null;
+  const photo = mode.key === 'girls' ? 'girl.jpg' : mode.key === 'boys' ? 'boy.jpg' : mode.key === 'deep' ? 'daring.webp' : null;
   const tone = mode.key === 'girls' ? 'rose' : mode.key === 'boys' ? 'sky' : mode.key === 'deep' ? 'peach' : 'lavender';
   const soldOut = mode.remaining_today === 0;
   const monetization = useMonetization();
   return <button type="button" onClick={() => onPick(mode)}
     className={`press mode-card mode-${tone} ${mode.key === 'group' ? 'mode-wide' : ''} ${photo ? 'mode-photo-card' : ''} disabled:opacity-50`}>
-    {photo ? <span className="mode-photo-frame" aria-hidden="true"><img className="mode-photo" src={`/images/modes/${photo}.jpg`} alt="" loading="lazy" /></span> : mode.key === 'group' ? <span className="group-card-art" aria-hidden="true"><i>؟</i><i>✦</i><i>ϟ</i></span> : <span className="mode-symbol" aria-hidden="true"><SparkleIcon size={28} /></span>}
+    {photo ? <span className="mode-photo-frame" aria-hidden="true"><img className="mode-photo" src={`/images/modes/${photo}`} alt="" loading="lazy" /></span> : mode.key === 'group' ? <span className="group-card-art" aria-hidden="true"><i>؟</i><i>✦</i><i>ϟ</i></span> : <span className="mode-symbol" aria-hidden="true"><SparkleIcon size={28} /></span>}
     <span className="mode-copy"><span className="mode-title">{mode.title}</span><span className="mode-subtitle">{mode.subtitle}</span>
       {!mode.is_ai && <span className="sr-only">{QUEUE_LABEL[mode.queue_state] ?? ''}</span>}
     </span>

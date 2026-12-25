@@ -89,7 +89,7 @@ export function WaitingOverlay({ ticket, title }: { ticket: MatchTicket; title: 
         {SEARCH_TIPS[tipIndex]}
       </p>
 
-      {ticket.ai_fallback_at && <p className="text-sm text-muted">اگر بعد از دو دقیقه هم‌بازی پیدا نشد، ممکنه به هوش مصنوعی وصل بشی.</p>}
+      {ticket.ai_fallback_at && <p className="text-sm text-muted">اگه هم‌بازی پیدا نشد، ممکنه به هوش مصنوعی وصل بشی.</p>}
       {ticket.widened && (
         <p className="surface-card animate-rise rounded-card px-4 py-3 text-[13px] leading-relaxed text-muted">
           کمی بیشتر می‌گردیم تا زودتر یکی پیدا شود…

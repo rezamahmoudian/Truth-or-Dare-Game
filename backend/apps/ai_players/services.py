@@ -68,7 +68,9 @@ def match_ticket(ticket):
         return False
     if ticket.mode.is_ai and not ticket.ai_consent:
         return False
-    if not ticket.mode.is_ai and (not AISettings.load().fallback_enabled
+    if ticket.mode.is_daring and not ticket.valid_daring_player():
+        return False
+    if not ticket.mode.is_ai and (not ticket.mode.allow_ai_fallback or not AISettings.load().fallback_enabled
                                  or not ticket.ai_fallback_at or ticket.ai_fallback_at > timezone.now()):
         return False
     # The DB lock also protects against an expired central Redis lease.
@@ -85,7 +87,7 @@ def match_ticket(ticket):
     if ticket.want_gender:
         candidates = candidates.filter(gender=ticket.want_gender)
     persona = candidates.order_by("?").first()
-    if not persona:
+    if not persona or (ticket.mode.is_daring and persona.user.gender != ticket.want_gender):
         # Exhaustion is per user and permanent. Do not probe the provider or
         # take an automatic-fallback ticket out of the human matchmaking queue.
         return False
@@ -97,7 +99,7 @@ def match_ticket(ticket):
     # The player guard serializes selection and durable encounter creation.
     # A new ticket must never reopen a room with a previously encountered persona.
     conversation = Conversation.objects.create(type=ConversationType.ROOM, status=ConversationStatus.ACTIVE,
-                                               owner=ticket.user, max_players=2)
+                                               owner=ticket.user, max_players=2, is_daring=ticket.mode.is_daring)
     Participant.objects.bulk_create([Participant(conversation=conversation, user=ticket.user),
                                      Participant(conversation=conversation, user=persona.user)])
     AIConversation.objects.create(conversation=conversation, human=ticket.user, persona=persona)

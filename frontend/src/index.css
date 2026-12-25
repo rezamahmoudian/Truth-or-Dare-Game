@@ -351,6 +351,8 @@ input, textarea, select { accent-color: var(--color-brand); }
 .mode-photo-card .mode-arrow { display: none; }
 .mode-photo-card .mode-subtitle { padding-inline-end: 0; }
 .mode-peach .mode-photo { object-position: center 47%; }
+.mode-peach .mode-subtitle { text-wrap: balance; }
+.mode-photo-card .mode-copy { margin-top: 0; }
 .mode-mint .mode-photo { object-position: center 43%; }
 .mode-copy { position: relative; display: flex; flex-direction: column; width: 100%; margin-top: auto; }
 .mode-title { font-size: 15px; line-height: 1.8; font-weight: 850; }

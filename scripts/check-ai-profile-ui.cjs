@@ -52,6 +52,8 @@ const os = require("node:os");
     assert.deepEqual(errors,[]);
     console.log("PASS explicit start, mobile layout, disclosure and no browser errors");
     const modes = [{ key:"quick", title:"بازی سریع", subtitle:"دونفره", size_min:2, size_max:2, is_featured:true, remaining_today:null, queue_state:"EMPTY" },
+      {key:"ai-girls", title:"هم‌بازی تازه", is_ai:true, is_featured:true},
+      {key:"deep", title:"بازی جسورانه", subtitle:"سوالات شخصی و جسورانه", size_min:2, size_max:2, remaining_today:null, queue_state:"EMPTY"},
       {key:"group", title:"بازی گروهی", subtitle:"گروهی", size_min:3, size_max:5, remaining_today:null, queue_state:"EMPTY"}];
     const submitted = [];
     await page.route("**/api/lobby/", route => route.fulfill({json:{modes,online_count:0,active_people:[],ai_settings:settings}}));
@@ -60,7 +62,7 @@ const os = require("node:os");
       if (route.request().method() === "POST") {
         const data = route.request().postDataJSON(); submitted.push(data);
         return route.fulfill({json:{id:submitted.length,mode:data.mode,state:"QUEUED",widened:false,waited_seconds:0,queue_size:1,
-          ai_fallback_at:settings.fallback_enabled && data.allow_ai_fallback && data.mode === "quick" ? new Date(Date.now()+240000).toISOString() : null}});
+          ai_fallback_at:settings.fallback_enabled && data.allow_ai_fallback !== false && data.mode === "quick" ? new Date(Date.now()+120000).toISOString() : null}});
       }
       return route.fulfill({json:{state:"IDLE"}});
     });
@@ -78,25 +80,29 @@ const os = require("node:os");
     </script></body></html>`}));
     await page.goto("http://localhost:5173/__ai-lobby");
     await page.getByRole("button",{name:/بازی سریع/}).waitFor();
-    assert.equal(await page.getByRole("checkbox").isChecked(),false);
-    await page.getByRole("button",{name:/بازی سریع/}).click();
+    assert.equal(await page.getByRole("checkbox").count(),0);
+    assert.equal(await page.getByText("هم‌بازی تازه",{exact:true}).count(),0);
+    const daring = page.getByRole("button",{name:/بازی جسورانه.*سوالات شخصی و جسورانه/});
+    await daring.locator('img[src="/images/modes/daring.webp"]').evaluate(img => img.decode());
+    await daring.click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).allow_ai_fallback,false);
+    assert.equal(submitted.at(-1).mode,"deep");
     await page.getByRole("button",{name:"انصراف",exact:true}).click();
-    await page.getByRole("checkbox").check();
     await page.getByRole("button",{name:/بازی سریع/}).click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).allow_ai_fallback,true);
+    assert.deepEqual(submitted.at(-1), {mode:"quick", ai_consent:false, use_credit:false});
+    await page.getByText(/ممکنه به هوش مصنوعی وصل بشی/).waitFor();
     await page.getByRole("button",{name:"انصراف",exact:true}).click();
     await page.getByRole("button",{name:/بازی گروهی/}).click();
     await page.getByRole("button",{name:"انصراف",exact:true}).waitFor();
-    assert.equal(submitted.at(-1).allow_ai_fallback,false);
+    assert.equal(submitted.at(-1).mode, "group");
+    assert.equal(await page.getByText(/ممکنه به هوش مصنوعی وصل بشی/).count(),0);
     settings.fallback_enabled=false;
     await page.reload();
     await page.getByRole("button",{name:/بازی سریع/}).waitFor();
     assert.equal(await page.getByText(/مدت جلسه تصادفی بین/).count(),0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
     assert.deepEqual(errors,[]);
-    console.log("PASS optional fallback, explicit checkbox, group exclusion and mobile layout");
+    console.log("PASS automatic fallback without checkbox, group exclusion and mobile layout");
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1});

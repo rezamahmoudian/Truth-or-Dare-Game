@@ -11,7 +11,7 @@ from apps.matchmaking.models import MatchMode
 #
 #   * quick and group are featured, so traffic flows to queues that fill
 #   * the scarce-direction mode is capped per day, which reins in demand
-#   * every mode widens after 20 seconds and says so
+#   * ordinary free modes widen after 20 seconds and says so
 #
 # The fourth lever — priority for the under-supplied side — is in the matcher.
 MODES = [
@@ -63,13 +63,15 @@ MODES = [
     },
     {
         "key": "deep",
-        "title": "هم‌صحبت پیدا کن",
-        "subtitle": "برای حرف‌های جدی‌تر",
+        "title": "بازی جسورانه",
+        "subtitle": "سوالات شخصی و جسورانه",
         "emoji": "🌙",
         "accent": "purple",
         "size_min": 2,
         "size_max": 2,
-        "category": "DEEP",
+        "category": "BOLD",
+        "is_daring": True,
+        "allow_ai_fallback": False,
         "max_intensity": 3,
         "sort_order": 5,
     },
