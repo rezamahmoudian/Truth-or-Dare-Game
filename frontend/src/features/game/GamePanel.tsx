@@ -299,7 +299,7 @@ function ChooseRow({ turnId }: { turnId: number }) {
   const error = useGame((s) => s.choiceErrors[turnId]);
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="game-choice-group flex flex-col gap-1">
       {error && <p role="alert" className="text-center text-[12px] leading-relaxed text-bad">{error}</p>}
       <div className="game-choice-row flex items-center gap-2">
         <button

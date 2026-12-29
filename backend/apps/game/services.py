@@ -37,6 +37,7 @@ from apps.chat import broadcast
 from apps.chat import services as chat_services
 from apps.chat.models import Conversation, ConversationType, MessageType
 from apps.core.errors import DomainError
+from apps.game import stages
 from apps.game.models import (
     Category,
     GameSession,
@@ -46,6 +47,7 @@ from apps.game.models import (
     PromptReviewStatus,
     PromptType,
     SessionStatus,
+    Stage,
     Turn,
     TurnConfirmation,
     TurnStatus,
@@ -293,29 +295,41 @@ def _publish_later(session: GameSession) -> None:
 
 
 def _pick_prompt(session: GameSession, prompt_type: str) -> Prompt:
+    stages.ensure_permission(session)
     queryset = Prompt.objects.filter(
         pack_id=session.prompt_pack_id,
         type=prompt_type,
         is_active=True,
         review_status=PromptReviewStatus.APPROVED,
-        intensity__lte=session.max_intensity,
+        intensity__lte=3 if session.stage and session.stage >= Stage.PRIVATE else session.max_intensity,
         min_players__lte=len(session.turn_order),
     )
-    if session.category:
+    if session.stage:
+        queryset = queryset.filter(stage=session.stage)
+    else:
+        # Category filters and legacy sessions may never bypass the stage locks.
+        queryset = queryset.filter(stage__isnull=True)
+    if session.category and not session.stage:
         queryset = queryset.filter(category=session.category)
-    elif session.play_mode == "DEEP_TALK":
+    elif session.play_mode == "DEEP_TALK" and not session.stage:
         queryset = queryset.filter(category__in=[Category.FUNNY, Category.BOLD], type=PromptType.TRUTH)
 
     unused = queryset.exclude(pk__in=session.used_prompt_ids)
-    # Used IDs persist for the entire session, including skipped prompts.
-    # Exhaustion must never recycle a question already shown to these players.
-    if session.play_mode == "DEEP_TALK" and not session.category:
+    # A replay exhausts only this stage and choice. Legacy games never recycle.
+    if session.play_mode == "DEEP_TALK" and not session.category and not session.stage:
         preferred = Category.BOLD if random.random() < 0.7 else Category.FUNNY
         prompt = unused.filter(category=preferred).order_by("?").first()
         if prompt is None:
             prompt = unused.order_by("?").first()
     else:
         prompt = unused.order_by("?").first()
+
+    if prompt is None and session.stage:
+        pool = set(queryset.values_list("pk", flat=True))
+        if pool:
+            last = next((pk for pk in reversed(session.used_prompt_ids) if pk in pool), None)
+            session.used_prompt_ids = [pk for pk in session.used_prompt_ids if pk not in pool]
+            prompt = queryset.exclude(pk=last if len(pool) > 1 else None).order_by("?").first()
 
     if prompt is None:
         if queryset.exists():
@@ -377,6 +391,11 @@ def start_game(
         from apps.billing.models import InventoryGrant
         if not InventoryGrant.objects.filter(user=user, item_id=prompt_pack_id, snapshot__kind="PACK").exists():
             raise DomainError("pack_not_owned", "این بستهٔ سؤال در مجموعهٔ تو نیست.", 403)
+    staged = prompt_pack_id is None and Prompt.objects.filter(
+        stage__isnull=False, is_active=True, review_status=PromptReviewStatus.APPROVED, pack__isnull=True,
+    ).exists()
+    if staged and category:
+        raise DomainError("stage_category", "در بازی مرحله‌ای، سؤال‌ها از مرحلهٔ فعلی انتخاب می‌شوند.")
     if play_mode == "DEEP_TALK":
         if not friends:
             raise DomainError("friends_only", "بازی جسورانه فقط در چت دونفره با دوستت فعال است.", 403)
@@ -385,7 +404,7 @@ def start_game(
             raise DomainError("deep_not_allowed", "امکان شروع این بازی با این بازیکن وجود ندارد.", 403)
         category, max_intensity = Category.BOLD if conversation.is_daring else "", 3
         categories = [category] if category else [Category.FUNNY, Category.BOLD]
-        if not Prompt.objects.filter(type=PromptType.TRUTH, category__in=categories,
+        if not staged and not Prompt.objects.filter(type=PromptType.TRUTH, category__in=categories,
             pack_id=prompt_pack_id, is_active=True, review_status=PromptReviewStatus.APPROVED, intensity__lte=3, min_players__lte=2).exists():
             raise DomainError("no_prompts", "هنوز سؤال خصوصی یا جسورانهٔ تأییدشده‌ای برای این حالت نداریم.", 409)
 
@@ -409,6 +428,17 @@ def start_game(
                 intensity__lte=max_intensity, min_players__lte=len(player_ids)).filter(Q(category=category) if category else Q()).exists():
             raise DomainError("pack_not_ready", "این بسته با تنظیمات فعلی سؤال آماده ندارد.", 409)
 
+    progress = stages.previous_progress(conversation, player_ids) if staged else {}
+    if staged:
+        category = ""
+        bank = Prompt.objects.filter(
+            stage=progress["stage"], pack__isnull=True, is_active=True, review_status="APPROVED",
+            min_players__lte=len(player_ids),
+        )
+        if play_mode == "DEEP_TALK":
+            bank = bank.filter(type=PromptType.TRUTH)
+        if not bank.exists():
+            raise DomainError("no_prompts", "این مرحله هنوز سؤال تأییدشده ندارد.", 409)
     if running:
         end_game(running, "restarted")
     random.shuffle(player_ids)
@@ -421,6 +451,7 @@ def start_game(
         max_intensity=max(1, min(3, max_intensity)),
         started_by=user,
         prompt_pack_id=prompt_pack_id,
+        **progress,
     )
 
     logger.info(
@@ -467,6 +498,24 @@ def _open_turn(session: GameSession) -> Turn:
 
 
 @transaction.atomic
+def select_stage(user: User, conversation_id, turn_id: int, target: int):
+    from apps.ai_players.services import assert_session_open
+    if not Conversation.objects.select_for_update().filter(pk=conversation_id).exists():
+        raise DomainError("room_not_found", "گفتگو پیدا نشد.", 404)
+    chat_services.active_participant(user, conversation_id)
+    assert_session_open(conversation_id)
+    session = active_session(conversation_id)
+    turn = current_turn(session) if session else None
+    if not turn or turn.pk != turn_id or not turn.is_open:
+        raise DomainError("stale_stage", "نوبت عوض شد. دوباره امتحان کن.", 409)
+    turn.session = session
+    stages.select(session, user, target, turn.status == TurnStatus.CHOOSING)
+    if turn.status == TurnStatus.CHOOSING and session.play_mode == "DEEP_TALK":
+        _assign_prompt(turn, PromptType.TRUTH)
+    transaction.on_commit(lambda: _publish(session, turn))
+
+
+@transaction.atomic
 def choose(user: User, turn_id: int, choice: str) -> Turn:
     turn = _require_own_turn(user, turn_id, TurnStatus.CHOOSING)
 
@@ -499,6 +548,8 @@ def _assign_prompt(turn: Turn, choice: str) -> None:
         message_type=MessageType.GAME_PROMPT,
         meta={
             "prompt_id": prompt.pk,
+            "stage": session.stage,
+            "stage_title": session.get_stage_display() if session.stage else "",
             "turn_id": turn.pk,
             "player_id": turn.player_id,
             "choice": choice,
@@ -570,7 +621,7 @@ def confirm(user: User, turn_id: int) -> Turn:
     enough = turn.confirmations.count() >= required_confirmations(session, turn)
 
     if owner_decided or enough:
-        _close_turn(turn, TurnStatus.DONE)
+        _close_turn(turn, TurnStatus.DONE, confirmed=True)
     else:
         transaction.on_commit(lambda: _publish(session, turn))
 
@@ -613,7 +664,7 @@ def force_next(user: User, turn_id: int) -> Turn:
     )
 
 
-def _close_turn(turn: Turn, status: str, verb: str = "") -> Turn:
+def _close_turn(turn: Turn, status: str, verb: str = "", *, confirmed: bool = False) -> Turn:
     turn.status = status
     turn.version += 1
     turn.save(update_fields=["status", "version"])
@@ -626,6 +677,7 @@ def _close_turn(turn: Turn, status: str, verb: str = "") -> Turn:
             meta={"turn_id": turn.pk, "game": "skipped"},
         )
 
+    stages.advance(turn.session, confirmed and bool(turn.answer_message_id))
     _advance(turn.session)
     return turn
 
@@ -640,7 +692,7 @@ def _advance(session: GameSession) -> Turn | None:
     on its own and no clock overrules the people playing.
     """
     session.turn_index += 1
-    session.save(update_fields=["turn_index"])
+    session.save(update_fields=["turn_index", *stages.PROGRESS_FIELDS] if session.stage else ["turn_index"])
 
     if len(session.turn_order) < MIN_PLAYERS:
         end_game(session, "not_enough_players")
@@ -750,6 +802,6 @@ def on_participant_left(conversation_id, user_id: int) -> None:
         turn.status == TurnStatus.CONFIRMING
         and turn.confirmations.count() >= required_confirmations(session, turn)
     ):
-        _close_turn(turn, TurnStatus.DONE)
+        _close_turn(turn, TurnStatus.DONE, confirmed=True)
     else:
         _publish_later(session)

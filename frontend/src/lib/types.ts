@@ -196,7 +196,18 @@ export type Turn = {
   version: number;
 };
 
+export type StageProgress = {
+  titles: string[];
+  current: number;
+  unlocked: number;
+  score: number;
+  goal: number;
+  queued: number | null;
+  consents: number[];
+};
+
 export type GameSession = {
+  stages?: StageProgress | null;
   play_mode?: "CLASSIC" | "DEEP_TALK";
   id: number;
   conversation_id: string;

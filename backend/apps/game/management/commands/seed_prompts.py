@@ -5,7 +5,7 @@ from apps.game.prompt_bank import PENDING_PROMPTS, PROMPTS
 
 
 class Command(BaseCommand):
-    help = "Load the starter prompt bank. Safe to re-run; existing prompts are left alone."
+    help = "Load the starter bank and backfill missing stages without overriding moderation."
 
     def add_arguments(self, parser) -> None:
         parser.add_argument(
@@ -22,9 +22,10 @@ class Command(BaseCommand):
             (PENDING_PROMPTS, PromptReviewStatus.PENDING, False),
         )
         for bank, review_status, is_active in banks:
-            for prompt_type, category, intensity, text in bank:
+            for prompt_type, category, intensity, stage, text in bank:
                 defaults = {
                     "type": prompt_type,
+                    "stage": stage,
                     "category": category,
                     "intensity": intensity,
                     "review_status": review_status,
@@ -37,14 +38,15 @@ class Command(BaseCommand):
                 )
                 if was_created:
                     created += 1
-                elif options["update"]:
-                    # Keep moderator decisions (including deactivation) intact;
-                    # --update only refreshes the metadata owned by this bank.
-                    for field in ("type", "category", "intensity"):
-                        value = defaults[field]
-                        setattr(prompt, field, value)
-                    prompt.save(update_fields=["type", "category", "intensity"])
-                    updated += 1
+                else:
+                    fields = ["type", "category", "intensity"] if options["update"] else []
+                    if prompt.stage is None and not prompt.pack_id and prompt.source == "SEED":
+                        fields.append("stage")
+                    if fields:
+                        for field in fields:
+                            setattr(prompt, field, defaults[field])
+                        prompt.save(update_fields=fields)
+                        updated += 1
 
         total = Prompt.objects.filter(
             is_active=True, review_status=PromptReviewStatus.APPROVED

@@ -7,6 +7,7 @@ socket on mobile data. A snapshot is idempotent: applying it twice, or applying
 only the latest one after a reconnect, gives the right screen either way.
 """
 
+from apps.game import stages
 from apps.game.models import GameSession, Turn
 from apps.users.models import User
 
@@ -20,6 +21,7 @@ def prompt_payload(prompt) -> dict | None:
         "text": prompt.text,
         "category": prompt.category,
         "intensity": prompt.intensity,
+        "stage": prompt.stage,
     }
 
 
@@ -63,6 +65,7 @@ def session_payload(
             "id": session.pk,
             "conversation_id": str(session.conversation_id),
             "status": session.status,
+            "stages": stages.progress(session),
             "turn_order": session.turn_order,
             "turn_index": session.turn_index,
             "round_number": session.round_number,

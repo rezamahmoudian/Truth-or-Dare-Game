@@ -11,6 +11,7 @@ type GameStore = {
   init: () => void;
   load: (conversationId: string) => Promise<void>;
   start: (conversationId: string, maxIntensity: number, options?: { play_mode?: "CLASSIC" | "DEEP_TALK"; replace_session_id?: number; prompt_pack_id?: number }) => Promise<void>;
+  selectStage: (conversationId: string, turnId: number, target: number) => Promise<void>;
   stop: (conversationId: string) => Promise<void>;
   choose: (turnId: number, choice: "TRUTH" | "DARE") => void;
   answer: (turnId: number, body: string) => void;
@@ -72,6 +73,16 @@ export const useGame = create<GameStore>((set, get) => ({
     });
     set((store) => ({
       byConversation: { ...store.byConversation, [conversationId]: state },
+    }));
+  },
+
+  async selectStage(conversationId, turnId, target) {
+    const before = get().byConversation[conversationId];
+    const state = await api.selectStage(conversationId, turnId, target);
+    if (get().byConversation[conversationId] !== before) return;
+    set((store) => ({
+      byConversation: { ...store.byConversation, [conversationId]: state },
+      choiceErrors: { ...store.choiceErrors, [turnId]: "" },
     }));
   },
 

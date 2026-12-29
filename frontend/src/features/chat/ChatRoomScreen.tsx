@@ -15,6 +15,8 @@ import { ChatIcon } from "./ChatDecor";
 import { ChatGameLauncher } from "./ChatGameLauncher";
 import { ChatPlayCard } from "./ChatPlayCard";
 import { Emoji, EmojiText } from "./Emoji";
+import { StageBar, StageSky } from "@/features/game/StageBar";
+import { useGame } from "@/store/game";
 import { GamePanel } from "@/features/game/GamePanel";
 import { ReportSheet } from "@/features/moderation/ReportSheet";
 import * as api from "@/lib/chatApi";
@@ -116,6 +118,8 @@ export function ChatRoomScreen() {
     conversation?.type === "ROOM" && conversation.owner_id === me?.id;
   const isClosed = conversation?.status === "CLOSED";
   const isSystem = conversation?.is_system === true;
+  const game = useGame(s => s.byConversation[id]);
+  const stages = !isClosed && !isSystem && game?.session?.status === "ACTIVE" ? game.session.stages : null;
 
   const other = conversation?.participants.find((p) => p.id !== me?.id);
   const ai = conversation?.participants.find((p) => p.is_ai);
@@ -135,9 +139,9 @@ export function ChatRoomScreen() {
 
   return (
     <Screen
-      className={`chat-screen chat-room ${look?.THEME ? `chat-look-${look.THEME.visual}` : ""}`}
+      className={`chat-screen chat-room ${stages ? `staged stage-${stages.current}` : ""} ${look?.THEME ? `chat-look-${look.THEME.visual}` : ""}`}
       scroll={false}
-      header={
+      header={<>
         <header
           className="chat-header bar-blur flex shrink-0 flex-wrap items-center gap-1 border-b border-line-soft px-3 pb-2.5"
           style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}
@@ -192,7 +196,9 @@ export function ChatRoomScreen() {
           )}
           </div>}
         </header>
-      }
+        {stages && game?.turn && <StageBar key={game.session?.id} stages={stages} conversationId={id}
+          turn={game.turn} selfId={me?.id ?? 0} playing={!!me && !!game.session?.turn_order.includes(me.id)} />}
+      </>}
       footer={
         isSystem ? (
           <SystemNotice />
@@ -218,6 +224,7 @@ export function ChatRoomScreen() {
         )
       }
     >
+      {stages && <StageSky key={stages.current} stage={stages.current} />}
       {monetization && showItems && conversation && <ChatItemsSheet key={id} conversation={conversation} onClose={() => setShowItems(false)} />}
       {conversationError && !conversation ? (
         <div className="flex h-full items-center justify-center px-6 text-center">
@@ -233,6 +240,7 @@ export function ChatRoomScreen() {
         conversationId={id}
         onReachTop={() => void loadOlder(id)}
         groupChat={(conversation?.max_players ?? 2) > 2}
+        staged={!!stages}
         playCard={isSystem ? null : <ChatPlayCard key={id} conversation={conversation} selfId={me?.id ?? 0} />}
       />}
 
@@ -380,6 +388,7 @@ function MessageList({
   onReachTop,
   groupChat,
   playCard,
+  staged,
 }: {
   messages: AnyMessage[];
   loading: boolean;
@@ -388,17 +397,23 @@ function MessageList({
   onReachTop: () => void;
   groupChat: boolean;
   playCard: import("react").ReactNode;
+  staged: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const previousViewportHeight = useRef(0);
+  const followedTop = useRef<number | null>(null);
+  const followLatest = useCallback((element: HTMLDivElement) => {
+    element.scrollTop = element.scrollHeight;
+    followedTop.current = element.scrollTop;
+  }, []);
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
     // Only follow new messages when the person is already at the bottom —
     // yanking them down while they read history is worse than a missed scroll.
-    if (element && pinnedToBottom.current) element.scrollTop = element.scrollHeight;
-  }, [messages.length]);
+    if (element && pinnedToBottom.current) followLatest(element);
+  }, [messages.length, staged, loading, followLatest]);
 
   // Invitations and media may grow after the messages have loaded. Follow
   // their size only while the reader is already at the end of the chat.
@@ -418,10 +433,12 @@ function MessageList({
       const heightChanged = before > 0 && before !== element.clientHeight;
       const contentPreviouslyFit = element.scrollHeight <= before + 1;
 
-      if (heightChanged && contentPreviouslyFit) {
+      // The stage bar and turn controls may arrive after history. The latest
+      // question must stay visible when that replaces the start card.
+      if (!staged && heightChanged && contentPreviouslyFit) {
         element.scrollTop = 0;
       } else if (pinnedToBottom.current) {
-        element.scrollTop = element.scrollHeight;
+        followLatest(element);
       }
 
       previousViewportHeight.current = element.clientHeight;
@@ -429,11 +446,18 @@ function MessageList({
     observer.observe(element);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [loading]);
+  }, [loading, staged, followLatest]);
 
   function onScroll() {
     const element = scrollRef.current;
     if (!element) return;
+    // The browser can report our own scroll after the play card or footer
+    // resized. That event isn't the reader scrolling up to read old messages.
+    if (element.scrollTop === followedTop.current) {
+      followedTop.current = null;
+      return;
+    }
+    followedTop.current = null;
     const distanceFromBottom =
       element.scrollHeight - element.scrollTop - element.clientHeight;
     pinnedToBottom.current = distanceFromBottom < 80;
@@ -590,7 +614,7 @@ function MessageRow({
               isDare ? "bg-ok/20 text-ok" : "bg-brand/25 text-brand-soft"
             }`}
           >
-            {message.meta.play_mode === "DEEP_TALK" ? (message.meta.category === "BOLD" ? "جسورانه 😏" : "خصوصی 🤫") : isDare ? "جرئت" : "حقیقت"}
+            {message.meta.stage_title ? `${message.meta.stage_title} · ${isDare ? "جرئت" : "حقیقت"}` : message.meta.play_mode === "DEEP_TALK" ? (message.meta.category === "BOLD" ? "جسورانه 😏" : "خصوصی 🤫") : isDare ? "جرئت" : "حقیقت"}
           </span>
           <p className="text-[16px] font-semibold leading-relaxed">{message.body}</p>
           <p className="mt-2 text-[11px] text-faint">برای ثبت بازخورد روی سؤال بزن</p>

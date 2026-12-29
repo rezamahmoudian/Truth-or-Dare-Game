@@ -13,6 +13,12 @@ export const startGame = (
     body: JSON.stringify(options),
   });
 
+export const selectStage = (conversationId: string, turnId: number, target: number) =>
+  authFetch<GameState>(`/conversations/${conversationId}/game/`, {
+    method: "PATCH",
+    body: JSON.stringify({ turn_id: turnId, target }),
+  });
+
 export const stopGame = (conversationId: string) =>
   authFetch<null>(`/conversations/${conversationId}/game/`, { method: "DELETE" });
 

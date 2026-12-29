@@ -1,0 +1,145 @@
+/* Each palette supplies an ink, a luminous accent and a dark, readable bubble. */
+.stage-1 { --glint: #82e1ff; --tint: #186688; --deep: #0e1828; }
+.stage-2 { --glint: #ffbf9a; --tint: #99503f; --deep: #261922; }
+.stage-3 { --glint: #c5afff; --tint: #6945a5; --deep: #191329; }
+.stage-4 { --glint: #ff9dba; --tint: #a33561; --deep: #24121f; }
+.stage-5 { --glint: #f4abff; --tint: #853897; --deep: #200f2b; }
+.stage-6 { --glint: #ffd179; --tint: #975121; --deep: #211818; }
+.stage-7 { --glint: #ff8896; --tint: #a02442; --deep: #200d19; }
+
+.chat-room.staged {
+  --panel: color-mix(in srgb, var(--deep), var(--tint) 13%);
+  --dim: color-mix(in srgb, var(--glint), #d9d6e3 72%);
+  --color-muted: var(--dim);
+  --color-faint: var(--dim);
+  --color-brand-soft: var(--glint);
+  background: var(--deep);
+}
+.staged > main { position: relative; isolation: isolate; }
+.staged .chat-message-list { background: none; }
+.staged > main::before {
+  content: ""; position: absolute; inset: 0; z-index: -2;
+  background:
+    radial-gradient(ellipse 85% 66% at 95% 0%, color-mix(in srgb, var(--tint) 46%, transparent), transparent),
+    radial-gradient(ellipse 78% 61% at 0% 100%, color-mix(in srgb, var(--tint) 29%, transparent), transparent);
+}
+.stage-sky { position: absolute; inset: 0; pointer-events: none; z-index: -1; color: var(--glint); opacity: .095; }
+.chat-screen.chat-room.staged .chat-header,
+.chat-screen.chat-room.staged .chat-game-controls,
+.chat-screen.chat-room.staged .chat-composer-bar { background: var(--panel); }
+.chat-screen.staged .chat-header button:is(:first-child,.chat-header-more), .staged .chat-header .chat-new-game { color: var(--glint); }
+.staged .chat-header .chat-new-game { background: #ffffff0a; border-color: #ffffff20; }
+.chat-room.staged .game-compact-meta > span:first-child, .chat-room.staged .game-compact-meta .game-end-button,
+.staged .game-skip-button, .chat-room.staged .chat-bubble-time, .chat-room.staged .chat-message-row[data-mine=true] .chat-bubble-time,
+.staged .chat-day-divider > span { color: var(--dim); }
+.staged .game-compact-meta > span:first-child::before { background: var(--glint); }
+.chat-screen.chat-room.staged .chat-bubble, .staged .chat-day-divider > span,
+.chat-screen.chat-room.staged .chat-composer .composer-field { background: color-mix(in srgb, var(--panel), #fff 8%); }
+.chat-screen.chat-room.staged .chat-message-row[data-mine=true] .chat-bubble { background: linear-gradient(120deg, var(--tint), color-mix(in srgb, var(--tint), var(--deep) 23%)); border-color: #ffffff18; }
+.chat-screen.chat-room.staged .chat-question-card > div {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--panel), var(--tint) 36%), var(--panel));
+  border-color: color-mix(in srgb, var(--glint) 28%, transparent);
+}
+.staged .chat-question-card > div > span:first-child { color: var(--glint); background: color-mix(in srgb, var(--glint) 10%, transparent); }
+.staged .chat-question-card > div > p + p { font-size: 11px; opacity: .84; }
+.chat-screen.chat-room.staged .chat-composer .composer-field > button, .chat-screen.chat-room.staged .chat-composer textarea::placeholder { color: var(--dim); }
+.chat-screen.chat-room.staged .chat-composer .composer-row > button,
+.chat-screen.chat-room.staged .chat-composer .composer-row > .relative > button { background: var(--tint); }
+.staged .game-truth-button, .staged .game-dare-button { background: var(--glint); color: var(--deep); box-shadow: none; }
+.staged .game-choice-row .game-dare-button { color: var(--glint); background: color-mix(in srgb, var(--tint), var(--panel) 62%); border: 1px solid color-mix(in srgb, var(--glint) 35%, transparent); }
+.staged button:focus-visible { outline-color: var(--glint); }
+
+.staged .game-choice-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-bottom: 4px; }
+.staged .game-choice-group > p { grid-column: 1 / -1; }
+.staged .game-choice-group > button { min-height: 42px; padding-inline: 10px; }
+.staged .game-choice-row > button { min-height: 42px; }
+.staged .game-choice-row .game-truth-button { box-shadow: 0 3px 12px #0002, inset 0 1px #ffffff38; }
+.staged .game-choice-row .game-dare-button { background: color-mix(in srgb, var(--tint), var(--panel) 50%); }
+.staged .game-compact-actions .game-status-row p { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-bar, .stage-item, .stage-content header, .stage-trigger, .stage-action { display: flex; align-items: center; }
+.stage-bar {
+  flex: none; text-align: start; width: 100%; gap: 11px; padding: 8px 16px;
+  border-bottom: 1px solid #ffffff0c; color: var(--glint);
+  background: linear-gradient(105deg, var(--panel) 20%, color-mix(in srgb, var(--tint), var(--panel) 34%));
+}
+.stage-medal {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+  color: var(--glint); border: 1px solid color-mix(in srgb, var(--glint) 32%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tint), var(--glint) 9%), var(--deep));
+  border-radius: 13px; box-shadow: inset 0 1px 0 #ffffff14;
+}
+.stage-medal svg, .stage-icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.stage-line { flex: 1; min-width: 0; }
+.stage-line > span { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.stage-line strong { white-space: nowrap; font-size: 14px; color: #fff; font-weight: 800; }
+.stage-line small { text-align: end; font-size: 11.5px; color: var(--dim); }
+.stage-line .stage-track { margin-top: 5px; gap: 4px; }
+.stage-track i { height: 4px; flex: 1; background: #ffffff26; border-radius: 999px; }
+.stage-track i[data-open=true] { background: color-mix(in srgb, var(--glint) 55%, transparent); }
+.stage-track i[data-active=true] { background: var(--glint); box-shadow: 0 0 8px color-mix(in srgb, var(--glint) 45%, transparent); }
+.stage-trigger { gap: 4px; font-size: 12px; font-weight: 700; border-radius: 12px; background: #ffffff0d; padding: 6px 10px; }
+.stage-trigger svg, .stage-action svg { width: 15px; height: 15px; }
+
+.stage-sheet {
+  margin: auto auto 0; padding: 0; width: min(100%, 470px); max-width: 100%;
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top))); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid #ffffff16; border-bottom: 0; border-radius: 28px 28px 0 0;
+  color: #faf8ff; background: radial-gradient(ellipse at 100% 0%, var(--panel), transparent 70%), #171521;
+  box-shadow: 0 -15px 70px #0005; scrollbar-width: thin;
+}
+.stage-sheet::backdrop { background: #070610aa; backdrop-filter: blur(5px); }
+.stage-content { padding: 20px 16px max(16px,env(safe-area-inset-bottom)); }
+.stage-content header { justify-content: space-between; padding: 0 5px 16px; }
+.stage-content header button { width: 44px; height: 44px; display: grid; place-items: center; background: #ffffff0b; color: var(--dim); border-radius: 50%; }
+.stage-content h2 { font-size: 21px; font-weight: 850; }
+.stage-content header p { color: var(--glint); font-size: 12px; }
+.stage-content ol { display: grid; gap: 4px; }
+.stage-content li { position: relative; }
+.stage-content li:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 30px; bottom: -13px; height: 21px; border-inline-start: 1px dashed #ffffff36; pointer-events: none; }
+.stage-item { width: 100%; min-height: 62px; gap: 12px; text-align: start; border-radius: 17px; padding: 8px 11px; border: 1px solid transparent; }
+.stage-item:disabled { opacity: 1; }
+.stage-item:enabled:hover { background: #ffffff0c; }
+.stage-item[aria-current=step] { border-color: color-mix(in srgb, var(--glint) 40%, transparent); background: linear-gradient(100deg, #ffffff04, color-mix(in srgb, var(--tint) 42%, transparent)); }
+.stage-details { flex: 1; }
+.stage-done { position: absolute; inset-inline-start: 8px; top: calc(50% + 6px); display: grid; place-items: center; background: var(--glint); border: 2px solid #1b1825; color: var(--deep); width: 16px; height: 16px; border-radius: 50%; }
+.stage-done svg { width: 10px; height: 10px; stroke-width: 3; }
+.stage-details strong { display: block; font-size: 14px; font-weight: 760; }
+.stage-details small { display: block; color: #b8b4c8; font-size: 11.5px; margin-top: 2px; }
+.stage-item[data-locked=true] .stage-medal { background: color-mix(in srgb, var(--tint) 22%, transparent); }
+.stage-item[data-locked=true] strong { color: #dbd8e5; }
+.stage-item > .stage-icon { margin: 0 6px; width: 17px; color: #aaa6bb; }
+.stage-action { font-size: 11px; font-weight: 700; color: var(--glint); gap: 4px; }
+.stage-item[aria-current=step] .stage-action { padding: 4px 9px; border-radius: 18px; background: color-mix(in srgb, var(--glint) 11%, transparent); }
+.stage-content footer { border-top: 1px solid #ffffff14; margin-top: 12px; padding: 12px 4px 0; font-size: 12px; line-height: 1.9; color: var(--dim); }
+.stage-content footer span { display: block; }
+.stage-content footer [role=alert] { color: #ff9fba; }
+.stage-approve { width: 100%; padding: 11px; background: #ffadb9; color: #300e21; font-weight: 800; font-size: 14px; border-radius: 14px; margin-top: 10px; }
+@media (min-width: 600px) {
+  .stage-sheet { margin: auto; border-radius: 26px; max-height: calc(100dvh - 36px); }
+}
+@media (max-width: 360px), (max-height: 650px) {
+  .stage-content { padding: 12px 9px max(12px, env(safe-area-inset-bottom)); }
+  .stage-content header { padding-bottom: 8px; }
+  .stage-done { inset-inline-start: 5px; }
+  .stage-line small { font-size: 10.5px; }
+  .stage-content ol { gap: 2px; }
+  .stage-item { min-height: 50px; padding: 4px 8px; gap: 8px; }
+  .stage-content li:not(:last-child)::after { inset-inline-start: 27px; bottom: -8px; height: 14px; }
+  .stage-item[aria-current=step] .stage-action { padding-inline: 5px; }
+  .stage-bar { padding: 6px 10px; gap: 8px; }
+  .stage-trigger { padding: 6px; }
+}
+@media (max-height: 480px) {
+  .chat-screen.chat-room.staged .chat-header { padding-block: 0 !important; min-height: 44px; }
+  .stage-bar { padding-block: 4px; }
+  .stage-bar .stage-medal { width: 30px; height: 30px; }
+  .staged .game-compact-meta { min-height: 25px; }
+  .chat-screen.chat-room.staged .chat-composer-bar { padding-block: 4px !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-sheet[open] { animation: stage-enter .22s ease-out; }
+  .stage-sky, .stage-medal { animation: stage-light .45s ease-out; }
+  .staged { transition: background-color .5s; }
+  @keyframes stage-enter { from { transform: translateY(18px); opacity: .4; } }
+  @keyframes stage-light { from { opacity: 0; transform: translateY(5px); } }
+}

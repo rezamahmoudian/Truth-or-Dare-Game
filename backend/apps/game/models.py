@@ -15,6 +15,16 @@ class Category(models.TextChoices):
     BOLD = "BOLD", "جسورانه"
 
 
+class Stage(models.IntegerChoices):
+    ICE = 1, "یخ‌شکنی"
+    CLOSE = 2, "صمیمی"
+    PRIVATE = 3, "خصوصی"
+    BOLD = 4, "جسورانه"
+    UNCENSORED = 5, "بی‌سانسور"
+    DEBATE = 6, "جنجالی"
+    XXX = 7, "XXX"
+
+
 class PromptSource(models.TextChoices):
     SEED = "SEED", "پیش‌فرض"
     USER = "USER", "پیشنهاد کاربر"
@@ -42,6 +52,7 @@ class Prompt(models.Model):
     pack = models.ForeignKey("billing.DigitalItem", on_delete=models.PROTECT, null=True, blank=True,
                              limit_choices_to={"kind": "PACK"}, related_name="prompts")
     text = models.TextField(unique=True)
+    stage = models.PositiveSmallIntegerField("مرحله", choices=Stage.choices, null=True, blank=True, db_index=True)
     category = models.CharField(
         max_length=10, choices=Category.choices, default=Category.FRIENDLY
     )
@@ -165,6 +176,13 @@ class GameSession(models.Model):
     )
     play_mode = models.CharField(max_length=12, default="CLASSIC", choices=[("CLASSIC", "جرئت یا حقیقت"), ("DEEP_TALK", "گفت‌وگوی عمیق")])
     max_intensity = models.PositiveSmallIntegerField(default=2)
+
+    # A null stage denotes legacy games and independent prompt packs.
+    stage = models.PositiveSmallIntegerField(choices=Stage.choices, null=True, blank=True)
+    unlocked_stage = models.PositiveSmallIntegerField(default=Stage.ICE)
+    stage_score = models.PositiveSmallIntegerField(default=0)
+    queued_stage = models.PositiveSmallIntegerField(choices=Stage.choices, null=True, blank=True)
+    stage_consents = models.JSONField(default=list, blank=True)
 
     # Avoids repeating a prompt inside one session; across sessions repetition
     # is fine and even welcome.

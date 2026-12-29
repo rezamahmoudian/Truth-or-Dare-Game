@@ -109,6 +109,10 @@
           {% csrf_token %}
           <input type="hidden" name="prompt_id" value="{{ prompt.pk }}">
           {% if can_change %}
+            {% if not prompt.pack_id %}<label>مرحله<select name="prompt_stage">
+              <option value="" {% if not prompt.stage %}selected{% endif %}>انتخاب مرحله</option>
+              {% for value, label in stage_choices %}<option value="{{ value }}" {% if prompt.stage == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>{% endif %}
             <label>دسته‌بندی سؤال<select name="prompt_category">{% for value, label in category_choices %}<option value="{{ value }}" {% if prompt.category == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
             <label>دلیل رد (اختیاری)<input type="text" name="review_note" maxlength="300" placeholder="یادداشت برای مدیر"></label>
             {% if prompt.review_status != 'APPROVED' %}<button class="review-action approve" type="submit" name="decision" value="APPROVED">✓ تأیید و افزودن به بازی</button>{% endif %}

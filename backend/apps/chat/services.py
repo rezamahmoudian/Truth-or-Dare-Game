@@ -227,6 +227,10 @@ def join_by_code(user: User, code: str) -> tuple[Conversation, bool]:
     if existing and existing.left_at is None:
         return conversation, False
 
+    from apps.game.models import SessionStatus, Stage
+    if conversation.game_sessions.filter(status=SessionStatus.ACTIVE, stage=Stage.XXX).exists():
+        raise DomainError("private_stage", "ورود در این مرحله ممکن نیست.", 409)
+
     active_count = conversation.active_participants.count()
     if active_count >= conversation.max_players:
         raise DomainError("room_full", "ظرفیت روم تکمیل است.", 409)
@@ -238,11 +242,20 @@ def join_by_code(user: User, code: str) -> tuple[Conversation, bool]:
                 "blocked", "امکان ورود به این روم وجود ندارد.", 403
             )
 
+    # A room code must not expose a past adult round to a late joiner.
+    since = existing.left_at if existing else None
+    sensitive = conversation.messages.filter(type=MessageType.GAME_PROMPT, meta__stage=Stage.XXX)
+    if since:
+        sensitive = sensitive.filter(created_at__gte=since)
+    cutoff = 0
+    if sensitive.exists():
+        cutoff = conversation.messages.order_by("-id").values_list("id", flat=True).first() or 0
     if existing:
         existing.left_at = None
-        existing.save(update_fields=["left_at"])
+        existing.cleared_before_id = max(existing.cleared_before_id, cutoff)
+        existing.save(update_fields=["left_at", "cleared_before_id"])
     else:
-        Participant.objects.create(conversation=conversation, user=user)
+        Participant.objects.create(conversation=conversation, user=user, cleared_before_id=cutoff)
 
     transaction.on_commit(
         lambda: post_system_message(

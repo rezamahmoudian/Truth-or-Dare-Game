@@ -16,6 +16,7 @@ from apps.game.models import (
     PromptReviewStatus,
     PromptSource,
     PromptType,
+    Stage,
     Turn,
 )
 
@@ -52,6 +53,7 @@ class PromptAdmin(admin.ModelAdmin):
         "full_text",
         "type",
         "category",
+        "stage",
         "intensity",
         "source",
         "review_status",
@@ -68,6 +70,7 @@ class PromptAdmin(admin.ModelAdmin):
         "source",
         "type",
         "category",
+        "stage",
         "intensity",
         "is_active",
         NegativeFeedbackFilter,
@@ -90,7 +93,8 @@ class PromptAdmin(admin.ModelAdmin):
         fields = super().get_list_display(request)
         if not self.has_change_permission(request):
             return fields[:-1]
-        return tuple("category_control" if field == "category" else field for field in fields)
+        controls = {"category": "category_control", "stage": "stage_control"}
+        return tuple(controls.get(field, field) for field in fields)
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(
@@ -125,6 +129,23 @@ class PromptAdmin(admin.ModelAdmin):
             obj.pk, obj.pk, options, obj.pk,
         )
 
+    @admin.display(description="مرحله", ordering="stage")
+    def stage_control(self, obj):
+        if obj.pack_id:
+            return "بستهٔ مستقل"
+        options = format_html_join(
+            "", '<option value="{}"{}>{}</option>',
+            ((value, ' selected' if value == obj.stage else "", label)
+             for value, label in Stage.choices),
+        )
+        return format_html(
+            '<select name="stage_{}" form="prompt-quick-review-form" aria-label="مرحلهٔ سؤال {}">'
+            '<option value="">انتخاب مرحله</option>{}</select> '
+            '<button type="submit" form="prompt-quick-review-form" name="review_action" '
+            'value="STAGE:{}" class="prompt-review-button save-category">ذخیره مرحله</button>',
+            obj.pk, obj.pk, options, obj.pk,
+        )
+
     def get_urls(self):
         custom_urls = [
             path(
@@ -155,8 +176,9 @@ class PromptAdmin(admin.ModelAdmin):
             obj.review_status = PromptReviewStatus.PENDING
         super().save_model(request, obj, form, change)
 
-    def _set_review_status(self, queryset, decision, reviewer, note="", category=None):
+    def _set_review_status(self, queryset, decision, reviewer, note="", category=None, stage=None):
         return queryset.update(
+            **({"stage": stage} if stage is not None else {}),
             **({"category": category} if category is not None else {}),
             review_status=decision,
             is_active=decision == PromptReviewStatus.APPROVED,
@@ -235,14 +257,20 @@ class PromptAdmin(admin.ModelAdmin):
         decision, separator, prompt_id = action.partition(":")
         if (
             separator
-                and decision in (PromptReviewStatus.APPROVED, PromptReviewStatus.REJECTED, "CATEGORY", "DISABLE", "ENABLE")
+                and decision in (PromptReviewStatus.APPROVED, PromptReviewStatus.REJECTED, "CATEGORY", "STAGE", "DISABLE", "ENABLE")
             and prompt_id.isdecimal()
         ):
             category = request.POST.get(f"category_{prompt_id}")
+            stage = request.POST.get(f"stage_{prompt_id}")
             queryset = Prompt.objects.filter(pk=prompt_id)
             if (category is not None and category not in Category.values) or (decision == "CATEGORY" and category is None):
                 self.message_user(request, "دسته‌بندی نامعتبر است؛ تغییری ذخیره نشد.", level=messages.ERROR)
                 updated = None
+            elif (stage or decision == "STAGE" or (stage == "" and decision == PromptReviewStatus.APPROVED)) and stage not in {str(value) for value in Stage.values}:
+                self.message_user(request, "مرحلهٔ سؤال را انتخاب کنید.", level=messages.ERROR)
+                updated = None
+            elif decision == "STAGE":
+                updated = queryset.filter(pack__isnull=True).update(stage=int(stage))
             elif decision == "CATEGORY":
                 updated = queryset.update(category=category)
             elif decision == "DISABLE":
@@ -250,10 +278,11 @@ class PromptAdmin(admin.ModelAdmin):
             elif decision == "ENABLE":
                 updated = queryset.filter(review_status=PromptReviewStatus.APPROVED).update(is_active=True)
             else:
-                updated = self._set_review_status(queryset, decision, request.user, category=category)
+                updated = self._set_review_status(queryset, decision, request.user, category=category, stage=int(stage) if stage else None)
             if updated:
                 verb = (
                     "تأیید شد و وارد بازی شد" if decision == PromptReviewStatus.APPROVED
+                    else "مرحله ذخیره شد" if decision == "STAGE"
                     else "دسته‌بندی‌اش ذخیره شد" if decision == "CATEGORY"
                     else "از بازی خارج شد" if decision == "DISABLE"
                     else "دوباره فعال شد" if decision == "ENABLE"
@@ -279,8 +308,11 @@ class PromptAdmin(admin.ModelAdmin):
             decision = request.POST.get("decision")
             prompt_id = request.POST.get("prompt_id")
             category = request.POST.get("prompt_category")
+            stage = request.POST.get("prompt_stage")
             if decision not in (PromptReviewStatus.APPROVED, PromptReviewStatus.REJECTED, "DISABLE", "ENABLE"):
                 self.message_user(request, "عملیات نامعتبر است.", level=messages.ERROR)
+            elif stage is not None and (stage or decision == PromptReviewStatus.APPROVED) and stage not in {str(value) for value in Stage.values}:
+                self.message_user(request, "مرحله نامعتبر است.", level=messages.ERROR)
             elif category is not None and category not in Category.values:
                 self.message_user(request, "دسته‌بندی نامعتبر است؛ تغییری ذخیره نشد.", level=messages.ERROR)
             elif decision == "DISABLE":
@@ -301,6 +333,7 @@ class PromptAdmin(admin.ModelAdmin):
                     request.user,
                     request.POST.get("review_note", "").strip(),
                     category=category,
+                    stage=int(stage) if stage else None,
                 )
                 if updated:
                     verb = (
@@ -371,6 +404,7 @@ class PromptAdmin(admin.ModelAdmin):
             "source_choices": PromptSource.choices,
             "type_choices": PromptType.choices,
             "category_choices": Category.choices,
+            "stage_choices": Stage.choices,
             "can_change": self.has_change_permission(request),
             "changelist_url": reverse("admin:game_prompt_changelist"),
         }

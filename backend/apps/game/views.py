@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 
 from apps.chat import services as chat_services
 from apps.game import services
-from apps.game.models import Category, Prompt, PromptReviewStatus, PromptType
+from apps.game.models import Category, Prompt, PromptReviewStatus, PromptType, Stage
 from apps.moderation.filters import screen
 
 
@@ -90,6 +90,11 @@ class GameStartSerializer(serializers.Serializer):
     replace_session_id = serializers.IntegerField(min_value=1, required=False)
 
 
+class StageSelectionSerializer(serializers.Serializer):
+    turn_id = serializers.IntegerField(min_value=1)
+    target = serializers.ChoiceField(choices=Stage.choices)
+
+
 class GameStateView(APIView):
     """Current game state for a conversation.
 
@@ -112,6 +117,12 @@ class GameStateView(APIView):
         return Response(
             services.state_of(conversation_id), status=status.HTTP_201_CREATED
         )
+
+    def patch(self, request, conversation_id) -> Response:
+        serializer = StageSelectionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.select_stage(request.user, conversation_id, **serializer.validated_data)
+        return Response(services.state_of(conversation_id))
 
     def delete(self, request, conversation_id) -> Response:
         services.stop_game(request.user, conversation_id)
